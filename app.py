@@ -18,6 +18,7 @@ from rules_data import (
     get_default_rules_list,
 )
 from report_generators import (
+    get_report_1_col_colors,
     format_course_year_label,
     extract_date_from_filename,
     build_source_note,
@@ -183,7 +184,7 @@ st.title("📋 Plataforma de Emissão de Reports — Logbook Clínico")
 with st.expander("📌 Notas Metodológicas e Exceções Configuradas (Ler antes da emissão)", expanded=True):
     st.markdown(
         """
-        - **Report 1 (Unidades Curriculares):** Contabiliza exclusivamente registos com estado **Approved** e atribuições diretas (**Approved como DA**), desdobrando os estudantes quando registados em grupo. Colunas destacadas a verde representam **Espécies Pecuárias** (`Swine`, `Ovine`, `Bovine`, `Goat`, `Poultry`).
+        - **Report 1 (Unidades Curriculares):** Contabiliza exclusivamente registos com estado **Approved** e atribuições diretas (**Approved como DA**), desdobrando os estudantes quando registados em grupo. As colunas de espécies e respetivos somatórios de categoria são sombreadas por cor: **Verde — Espécie Pecuária** (`Swine`, `Ovine`, `Bovine`, `Goat`, `Poultry`), **Azul — Animais de Cia** (`Dog`, `Cat`, `Exotic - Bird`, `Exotic - Others`, `Exotic - Rodents`, `Rabbit`, `Fish`) e **Âmbar — Equinos** (`Equine`).
         - **Reports 2 e 3 (Monitores e Professores em Atraso):** Considera todos os cursos carregados (`MIMV`, `LEV`, `LCB`) onde `Estado do Log == AWAITING_APPROVAL` e o avaliador ainda não registou decisão. Usa por padrão a **data de extração do ficheiro** (`dd_mm_aaaa`) como data de referência e apresenta **Pendentes (0 dias)** vs. **Em Atraso (> 3 dias de carência)**, além do **Maior Atraso (dias)**.
         - **Reports 4 e 5 (Competências e Mínimos):** Aplicam-se as regras oficiais do catálogo a todos os anos curriculares, com as seguintes exceções definidas pela coordenação:
           1. **`2-US02` (*Echographic examination training on a phantom — Skill LAB*):** Desconsiderada da avaliação.
@@ -272,7 +273,18 @@ with tabs[0]:
                 f"**Resumo da Extração:** `{meta_uc['logs_approved']}` logs *Approved* | "
                 f"`{meta_uc['logs_da']}` registos *Approved como DA*"
             )
-            st.dataframe(res_uc, width="stretch", hide_index=True)
+            col_colors_r1 = get_report_1_col_colors()
+
+            def _style_r1_preview(df_in):
+                styles_df = pd.DataFrame("", index=df_in.index, columns=df_in.columns)
+                for col_name, (_, cell_hex) in col_colors_r1.items():
+                    if col_name in styles_df.columns:
+                        styles_df[col_name] = f"background-color: #{cell_hex}; color: #111111;"
+                if not styles_df.empty and str(df_in.iloc[-1]["Alunos"]) == "TOTAL GERAL":
+                    styles_df.iloc[-1, :] = "background-color: #D9E2EC; color: #111111; font-weight: bold;"
+                return styles_df
+
+            st.dataframe(res_uc.style.apply(_style_r1_preview, axis=None), width="stretch", hide_index=True)
 
             safe_uc = uc_name.replace(" ", "_")[:30]
             if want_pdf_1:
@@ -284,7 +296,6 @@ with tabs[0]:
                     mime="application/pdf",
                 )
             if want_xlsx_1:
-                green_cols = set(LIVESTOCK_SPECIES + ["Espécie Pecuária"])
                 xlsx_bytes = to_excel_bytes(
                     {
                         "Report UC": (
@@ -294,7 +305,7 @@ with tabs[0]:
                             meta_uc["source_note"],
                         )
                     },
-                    green_cols=green_cols,
+                    col_color_map=get_report_1_col_colors(),
                 )
                 st.download_button(
                     "⬇️ Baixar Excel (.xlsx) — Report UC",
