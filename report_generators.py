@@ -28,6 +28,31 @@ from rules_data import (
     parse_rule_blocks,
 )
 
+
+def get_report_1_col_colors() -> dict:
+    """
+    Retorna mapeamento {coluna: (hex_header, hex_celula)} para sombrear
+    cada espécie e a respetiva coluna de total de categoria com a mesma família de cor:
+    - Espécie Pecuária (Swine, Ovine, Bovine, Goat, Poultry): Verde
+    - Animais de Cia (Dog, Cat, Exotic - Bird, Exotic - Others, Exotic - Rodents, Rabbit, Fish): Azul
+    - Equinos (Equine): Âmbar
+    """
+    cmap = {}
+    for sp in LIVESTOCK_SPECIES:
+        cmap[sp] = ("1E6B38", "E6F4EA")
+    cmap["Espécie Pecuária"] = ("1E6B38", "C8E6C9")
+
+    for sp in COMPANION_SPECIES:
+        cmap[sp] = ("155E75", "E0F2FE")
+    cmap["Animais de Cia"] = ("155E75", "BAE6FD")
+
+    for sp in EQUINE_SPECIES:
+        cmap[sp] = ("9A5B13", "FEF3C7")
+    cmap["Equinos"] = ("9A5B13", "FDE68A")
+
+    cmap["Totais"] = ("1B365D", "EEF2F6")
+    return cmap
+
 # ---------------------------------------------------------------------------
 # EXTRAÇÃO DE METADADOS DO NOME DO FICHEIRO E NORMALIZAÇÃO DOS CSVs
 # ---------------------------------------------------------------------------
@@ -507,11 +532,21 @@ def build_report_5_managerial(
 # EXPORTAÇÃO EXCEL (.XLSX)
 # ---------------------------------------------------------------------------
 
-def _style_worksheet(ws, title: str, subtitle: str, source_note: str = "", green_cols=None, highlight_red_col=None):
+def _style_worksheet(
+    ws,
+    title: str,
+    subtitle: str,
+    source_note: str = "",
+    green_cols=None,
+    highlight_red_col=None,
+    col_color_map=None,
+):
     green_cols = green_cols or set()
+    col_color_map = dict(col_color_map or {})
+    for gc in green_cols:
+        col_color_map.setdefault(gc, ("1E6B38", "E6F4EA"))
+
     navy_fill = PatternFill("solid", fgColor="1B365D")
-    green_hdr_fill = PatternFill("solid", fgColor="1E6B38")
-    green_cell_fill = PatternFill("solid", fgColor="E6F4EA")
     zebra_fill = PatternFill("solid", fgColor="F5F7FA")
     total_fill = PatternFill("solid", fgColor="D9E2EC")
     red_font = Font(name="Calibri", size=10, bold=True, color="B00020")
@@ -536,7 +571,10 @@ def _style_worksheet(ws, title: str, subtitle: str, source_note: str = "", green
     for c in range(1, max_col + 1):
         cell = ws.cell(header_row, c)
         col_name = str(cell.value or "")
-        cell.fill = green_hdr_fill if col_name in green_cols else navy_fill
+        if col_name in col_color_map:
+            cell.fill = PatternFill("solid", fgColor=col_color_map[col_name][0])
+        else:
+            cell.fill = navy_fill
         cell.font = hdr_font
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         cell.border = border
@@ -553,8 +591,8 @@ def _style_worksheet(ws, title: str, subtitle: str, source_note: str = "", green
                 cell.fill = total_fill
                 cell.font = bold_font
             else:
-                if col_name in green_cols:
-                    cell.fill = green_cell_fill
+                if col_name in col_color_map:
+                    cell.fill = PatternFill("solid", fgColor=col_color_map[col_name][1])
                 elif r % 2 == 1:
                     cell.fill = zebra_fill
                 cell.font = body_font
@@ -578,7 +616,7 @@ def _style_worksheet(ws, title: str, subtitle: str, source_note: str = "", green
     ws.freeze_panes = f"A{header_row + 1}"
 
 
-def to_excel_bytes(sheets_dict: dict, green_cols=None, highlight_red_col=None) -> bytes:
+def to_excel_bytes(sheets_dict: dict, green_cols=None, highlight_red_col=None, col_color_map=None) -> bytes:
     """
     sheets_dict: {sheet_name: (df, title, subtitle, source_note)}
     """
@@ -597,7 +635,8 @@ def to_excel_bytes(sheets_dict: dict, green_cols=None, highlight_red_col=None) -
             ws.append(list(row))
         _style_worksheet(
             ws, title, subtitle, source_note=source_note,
-            green_cols=green_cols, highlight_red_col=highlight_red_col
+            green_cols=green_cols, highlight_red_col=highlight_red_col,
+            col_color_map=col_color_map
         )
 
     buf = io.BytesIO()
@@ -676,7 +715,7 @@ def generate_pdf_report_1(df: pd.DataFrame, meta: dict, curso: str) -> bytes:
     if meta.get("source_note"):
         story.append(Paragraph(meta["source_note"], styles["SourceNote"]))
 
-    green_set = set(LIVESTOCK_SPECIES + ["Espécie Pecuária"])
+    col_colors = get_report_1_col_colors()
     cols = list(df.columns)
     header_row = [Paragraph(c, styles["HdrTxt"]) for c in cols]
     table_data = [header_row]
@@ -708,15 +747,19 @@ def generate_pdf_report_1(df: pd.DataFrame, meta: dict, curso: str) -> bytes:
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
     ]
     for idx, c in enumerate(cols):
-        if c in green_set:
-            ts.append(("BACKGROUND", (idx, 0), (idx, 0), colors.HexColor("#1E6B38")))
-            ts.append(("BACKGROUND", (idx, 1), (idx, -2), colors.HexColor("#E6F4EA")))
+        if c in col_colors:
+            hdr_hex, cell_hex = col_colors[c]
+            ts.append(("BACKGROUND", (idx, 0), (idx, 0), colors.HexColor(f"#{hdr_hex}")))
+            ts.append(("BACKGROUND", (idx, 1), (idx, -2), colors.HexColor(f"#{cell_hex}")))
 
     t.setStyle(TableStyle(ts))
     story.append(t)
     story.append(Paragraph(
-        "Nota: Contabilizados apenas registos com estado 'Approved' e atribuições diretas ('Approved como DA'). "
-        "Colunas a verde destacam espécies pecuárias e respetivo somatório.",
+        "Legenda de Categorias: "
+        "<font color='#1E6B38'><b>■ Verde — Espécie Pecuária</b></font> (Swine, Ovine, Bovine, Goat, Poultry) &nbsp;|&nbsp; "
+        "<font color='#155E75'><b>■ Azul — Animais de Cia</b></font> (Dog, Cat, Exotic - Bird, Exotic - Others, Exotic - Rodents, Rabbit, Fish) &nbsp;|&nbsp; "
+        "<font color='#9A5B13'><b>■ Âmbar — Equinos</b></font> (Equine).<br/>"
+        "Nota: Contabilizados apenas registos com estado 'Approved' e atribuições diretas ('Approved como DA').",
         styles["FootNote"]
     ))
     doc.build(story, onFirstPage=_add_page_number, onLaterPages=_add_page_number)
