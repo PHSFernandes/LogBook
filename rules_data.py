@@ -21,15 +21,11 @@ SPECIES_MAP = {
     "P": "Poultry",
 }
 
-ALL_SPECIES = [
-    "Equine", "Dog", "Swine", "Cat", "Exotic - Bird", "Ovine",
-    "Bovine", "Goat", "Exotic - Others", "Exotic - Rodents",
-    "Poultry", "Rabbit", "Fish"
-]
-
 LIVESTOCK_SPECIES = ["Swine", "Ovine", "Bovine", "Goat", "Poultry"]
-COMPANION_SPECIES = ["Dog", "Cat", "Rabbit", "Exotic - Bird", "Exotic - Rodents", "Exotic - Others", "Fish"]
+COMPANION_SPECIES = ["Dog", "Cat", "Exotic - Bird", "Exotic - Others", "Exotic - Rodents", "Rabbit", "Fish"]
 EQUINE_SPECIES = ["Equine"]
+
+ALL_SPECIES = LIVESTOCK_SPECIES + COMPANION_SPECIES + EQUINE_SPECIES
 
 # (Código, Descrição, Regra Espécie, Regra Mínimo)
 RAW_COMPETENCE_RULES = [
