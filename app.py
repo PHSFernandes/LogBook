@@ -313,6 +313,7 @@ with tabs[0]:
                 return styles_df
 
             st.dataframe(res_uc.style.apply(_style_r1_preview, axis=None), width="stretch", hide_index=True)
+            st.caption("Report criado por Paulo H S Fernandes")
 
             safe_uc = uc_name.replace(" ", "_")[:30]
             if want_pdf_1:
@@ -373,6 +374,7 @@ with tabs[1]:
             )
             st.caption(src_note_2)
             st.dataframe(df_mon, width="stretch", hide_index=True)
+            st.caption("Report criado por Paulo H S Fernandes")
 
             if want_pdf_2:
                 pdf_b2 = generate_pdf_report_2_3(
@@ -435,6 +437,7 @@ with tabs[2]:
             )
             st.caption(src_note_3)
             st.dataframe(df_prof, width="stretch", hide_index=True)
+            st.caption("Report criado por Paulo H S Fernandes")
 
             if want_pdf_3:
                 pdf_b3 = generate_pdf_report_2_3(
@@ -552,6 +555,7 @@ with tabs[3]:
                 st.caption(f"Pré-visualização: **{first_st}** ({len(df_preview)} linhas)")
                 st.dataframe(df_preview, width="stretch", hide_index=True)
                 st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.")
+                st.caption("Report criado por Paulo H S Fernandes")
 
                 if want_pdf_4:
                     if len(target_students_4) == 1:
@@ -668,6 +672,7 @@ with tabs[4]:
 
             st.caption(src_note_5)
             st.dataframe(df_ger, width="stretch", hide_index=True)
+            st.caption("Report criado por Paulo H S Fernandes")
 
             if want_pdf_5 and not df_ger.empty:
                 pdf_b5 = generate_pdf_report_5(df_ger, curso_5, sel_subj_5, source_note=src_note_5)
