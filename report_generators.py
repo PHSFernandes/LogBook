@@ -278,21 +278,22 @@ def prepare_approval_control(df_raw: pd.DataFrame, curso_tag: str, source_filena
 
 
 def prepare_subcompetences(df_raw: pd.DataFrame, curso_tag: str, source_filename: str = "") -> pd.DataFrame:
-    """Normaliza sub-competences-student-subject."""
+    """Normaliza sub-competences-student-subject mantendo apenas colunas necessárias (baixo consumo de RAM)."""
     df = clean_columns(df_raw)
     ext_dt, ext_str = extract_date_from_filename(source_filename)
-    df["Curso_Tag"] = curso_tag
-    df["Source_File"] = source_filename
-    df["Extraction_Date"] = ext_dt
-    df["Extraction_Date_Str"] = ext_str
 
-    df["Nome_Clean"] = df["Nome"].fillna("").astype(str).str.strip()
-    df["Codigo_Clean"] = df["Código da Subcompetência"].fillna("").astype(str).str.strip()
-    df["Especie_Clean"] = df["Espécie"].fillna("").astype(str).str.strip()
-    df["Subject_Clean"] = df["Subject"].fillna("").astype(str).str.strip()
-    df["Origem_Clean"] = df["Origem da atribuição"].fillna("").astype(str).str.strip()
-    df["Data_Atividade_Dt"] = parse_dt_series(df["Data da atividade"]).dt.date
-    return df
+    out = pd.DataFrame({
+        "Curso_Tag": curso_tag,
+        "Source_File": source_filename,
+        "Extraction_Date": ext_dt,
+        "Extraction_Date_Str": ext_str,
+        "Nome_Clean": df["Nome"].fillna("").astype(str).str.strip(),
+        "Codigo_Clean": df["Código da Subcompetência"].fillna("").astype(str).str.strip(),
+        "Especie_Clean": df["Espécie"].fillna("").astype(str).str.strip(),
+        "Subject_Clean": df["Subject"].fillna("").astype(str).str.strip(),
+        "Origem_Clean": df["Origem da atribuição"].fillna("").astype(str).str.strip(),
+    })
+    return out
 
 
 # ---------------------------------------------------------------------------
