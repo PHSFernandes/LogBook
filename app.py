@@ -451,15 +451,26 @@ with tabs[3]:
         c1, c2, c3 = st.columns(3)
         curso_4 = c1.selectbox("Curso", cursos_4, key="r4_curso")
         df_sub_c4 = df_sub_all[df_sub_all["Curso_Tag"] == curso_4]
-        subjects_4 = sorted(df_sub_c4["Subject_Clean"].unique().tolist())
+        subjects_4 = [
+            s for s in sorted(df_sub_c4["Subject_Clean"].unique().tolist())
+            if s and s.lower() != "nan"
+        ]
         subj_4 = c2.selectbox("Ano / Subject", subjects_4, key="r4_subj")
         origens_4 = sorted(df_sub_c4["Origem_Clean"].unique().tolist())
         sel_orig_4 = c3.multiselect("Origem da atribuição", origens_4, default=origens_4, key="r4_orig")
 
-        df_sub_s4 = df_sub_c4[
-            (df_sub_c4["Subject_Clean"] == subj_4) & (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
-        ]
+        cumul_4 = st.checkbox(
+            "Considerar histórico acumulado do estudante (inclui anos anteriores e atribuições diretas sem Subject)",
+            value=True,
+            key="r4_cumul",
+        )
         students_4 = sorted(df_sub_c4[df_sub_c4["Subject_Clean"] == subj_4]["Nome_Clean"].unique().tolist())
+        if cumul_4:
+            df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
+        else:
+            df_sub_s4 = df_sub_c4[
+                (df_sub_c4["Subject_Clean"].isin([subj_4, ""])) & (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
+            ]
         src_note_4 = build_source_note(df_sub_c4)
 
         modo_4 = st.radio(
@@ -556,17 +567,29 @@ with tabs[4]:
         c1, c2 = st.columns(2)
         curso_5 = c1.selectbox("Curso", cursos_5, key="r5_curso")
         df_sub_c5 = df_sub_all[df_sub_all["Curso_Tag"] == curso_5]
-        subjects_5 = sorted(df_sub_c5["Subject_Clean"].unique().tolist())
+        subjects_5 = [
+            s for s in sorted(df_sub_c5["Subject_Clean"].unique().tolist())
+            if s and s.lower() != "nan"
+        ]
         subj_5 = c2.selectbox("Ano / Subject", subjects_5, key="r5_subj")
         src_note_5 = build_source_note(df_sub_c5)
+
+        cumul_5 = st.checkbox(
+            "Considerar histórico acumulado dos estudantes (inclui anos anteriores e atribuições diretas sem Subject)",
+            value=True,
+            key="r5_cumul",
+        )
 
         ce1, ce2 = st.columns(2)
         want_pdf_5 = ce1.checkbox("Exportar PDF", value=True, key="r5_pdf")
         want_xlsx_5 = ce2.checkbox("Exportar Excel (.xlsx)", value=False, key="r5_xlsx")
 
         if st.button("Gerar Report 5 (Gerencial)", type="primary"):
-            df_sub_s5 = df_sub_c5[df_sub_c5["Subject_Clean"] == subj_5]
-            students_5 = sorted(df_sub_s5["Nome_Clean"].unique().tolist())
+            students_5 = sorted(df_sub_c5[df_sub_c5["Subject_Clean"] == subj_5]["Nome_Clean"].unique().tolist())
+            if cumul_5:
+                df_sub_s5 = df_sub_c5
+            else:
+                df_sub_s5 = df_sub_c5[df_sub_c5["Subject_Clean"].isin([subj_5, ""])]
             eval_dict_5 = evaluate_student_competences(df_sub_s5, students_5, rules_df)
             df_ger = build_report_5_managerial(eval_dict_5, curso_5, subj_5)
 
