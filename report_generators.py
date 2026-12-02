@@ -28,6 +28,28 @@ from rules_data import (
     parse_rule_blocks,
 )
 
+REPORT_4_SPECIES_CODES = [
+    ("D", "Dog", "Dog"),
+    ("C", "Cat", "Cat"),
+    ("R", "Rabbit", "Rabbit"),
+    ("ExB", "Exotic - Bird", "Exotic Birds"),
+    ("ExRo", "Exotic - Rodents", "Exotic Rodents"),
+    ("ExO", "Exotic - Others", "Exotic Others"),
+    ("F", "Fish", "Fish"),
+    ("E", "Equine", "Equine"),
+    ("B", "Bovine", "Bovine"),
+    ("O", "Ovine", "Ovine"),
+    ("S", "Swine", "Swine"),
+    ("G", "Goat", "Goat"),
+    ("P", "Poultry", "Poultry"),
+]
+
+SPECIES_LEGEND_TEXT = (
+    "Legenda de Espécies: "
+    + " | ".join(f"{code} = {label}" for code, _, label in REPORT_4_SPECIES_CODES)
+    + " | Any = Any specie"
+)
+
 
 def get_report_1_col_colors() -> dict:
     """
@@ -462,17 +484,18 @@ def evaluate_student_competences(
         for pr in parsed_rules:
             code = pr["code"]
             sp_counts = {sp: counts_map.get((st, code, sp), 0) for sp in ALL_SPECIES}
-            total_obt = sum(sp_counts.values())
-
+            applicable_species = set()
             block_statuses = []
             all_blocks_ok = True
             for b in pr["blocks"]:
+                applicable_species.update(b["species"])
                 b_obt = sum(sp_counts.get(sp, 0) for sp in b["species"])
                 b_req = b["min"]
                 if b_obt < b_req:
                     all_blocks_ok = False
                 block_statuses.append(f"{b['label']}: {b_obt}/{b_req}")
 
+            total_obt = sum(sp_counts.get(sp, 0) for sp in applicable_species)
             status = "Atingido" if all_blocks_ok else "Abaixo do Mínimo"
             row_dict = {
                 "Código": code,
@@ -483,8 +506,11 @@ def evaluate_student_competences(
                 "Progresso Blocos": " | ".join(block_statuses),
                 "Status": status,
             }
-            for sp in ALL_SPECIES:
-                row_dict[sp] = sp_counts[sp]
+            for sp_code, full_sp, _ in REPORT_4_SPECIES_CODES:
+                if full_sp in applicable_species:
+                    row_dict[sp_code] = str(sp_counts[full_sp])
+                else:
+                    row_dict[sp_code] = "-"
             rows.append(row_dict)
 
         results_by_student[st] = pd.DataFrame(rows)
@@ -552,6 +578,7 @@ def _style_worksheet(
     green_cols=None,
     highlight_red_col=None,
     col_color_map=None,
+    footer_note: str = "",
 ):
     green_cols = green_cols or set()
     col_color_map = dict(col_color_map or {})
@@ -612,7 +639,7 @@ def _style_worksheet(
             if highlight_red_col and col_name == highlight_red_col and str(cell.value) == "Abaixo do Mínimo":
                 cell.font = red_font
 
-            if c > 2 and isinstance(cell.value, (int, float)):
+            if c > 2 and (isinstance(cell.value, (int, float)) or str(cell.value).strip() == "-"):
                 cell.alignment = Alignment(horizontal="center", vertical="center")
             else:
                 cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
@@ -625,10 +652,21 @@ def _style_worksheet(
             max_len = max(max_len, min(len(val) + 3, 48))
         ws.column_dimensions[col_letter].width = max_len
 
+    if footer_note:
+        foot_row = max_row + 2
+        ws.cell(foot_row, 1, footer_note)
+        ws.cell(foot_row, 1).font = Font(name="Calibri", size=9, italic=True, color="475569")
+
     ws.freeze_panes = f"A{header_row + 1}"
 
 
-def to_excel_bytes(sheets_dict: dict, green_cols=None, highlight_red_col=None, col_color_map=None) -> bytes:
+def to_excel_bytes(
+    sheets_dict: dict,
+    green_cols=None,
+    highlight_red_col=None,
+    col_color_map=None,
+    footer_note: str = "",
+) -> bytes:
     """
     sheets_dict: {sheet_name: (df, title, subtitle, source_note)}
     """
@@ -644,11 +682,12 @@ def to_excel_bytes(sheets_dict: dict, green_cols=None, highlight_red_col=None, c
         ws = wb.create_sheet(title=safe_name)
         ws.append(list(df.columns))
         for row in df.itertuples(index=False):
-            ws.append(list(row))
+            clean_row = [int(v) if isinstance(v, str) and v.isdigit() else v for v in row]
+            ws.append(clean_row)
         _style_worksheet(
             ws, title, subtitle, source_note=source_note,
             green_cols=green_cols, highlight_red_col=highlight_red_col,
-            col_color_map=col_color_map
+            col_color_map=col_color_map, footer_note=footer_note
         )
 
     buf = io.BytesIO()
@@ -868,13 +907,8 @@ def generate_pdf_report_4_student(
     if df_view.empty:
         story.append(Paragraph("Nenhuma subcompetência pendente para os filtros selecionados.", styles["CellBold"]))
     else:
-        sp_short = [
-            ("Equine", "Eq"), ("Dog", "Dg"), ("Cat", "Ct"), ("Bovine", "Bv"),
-            ("Ovine", "Ov"), ("Goat", "Gt"), ("Swine", "Sw"), ("Poultry", "Pl"),
-            ("Rabbit", "Rb"), ("Exotic - Bird", "ExB"), ("Exotic - Rodents", "ExR"),
-            ("Exotic - Others", "ExO"), ("Fish", "Fs")
-        ]
-        headers = ["Cód.", "Subcompetência", "Regra", "Mín.", "Obt.", "Blocos"] + [s[1] for s in sp_short] + ["Estado"]
+        sp_codes = [code for code, _, _ in REPORT_4_SPECIES_CODES]
+        headers = ["Cód.", "Subcompetência", "Regra", "Mín.", "Obt.", "Blocos"] + sp_codes + ["Estado"]
         table_data = [[Paragraph(h, styles["HdrTxt"]) for h in headers]]
 
         for _, r in df_view.iterrows():
@@ -888,9 +922,8 @@ def generate_pdf_report_4_student(
                 str(r["Obtido"]),
                 Paragraph(str(r["Progresso Blocos"]), styles["CellTxt"]),
             ]
-            for full_sp, _ in sp_short:
-                val = int(r.get(full_sp, 0))
-                row_cells.append(str(val) if val > 0 else "0")
+            for sp_code in sp_codes:
+                row_cells.append(str(r.get(sp_code, "-")))
             row_cells.append(Paragraph("Abaixo" if is_low else "OK", st_state))
             table_data.append(row_cells)
 
@@ -903,8 +936,8 @@ def generate_pdf_report_4_student(
         w_blk = 34 * mm
         w_est = 14 * mm
         rem_w = avail_w - (w_cod + w_desc + w_reg + w_min + w_obt + w_blk + w_est)
-        w_sp = rem_w / len(sp_short)
-        col_widths = [w_cod, w_desc, w_reg, w_min, w_obt, w_blk] + [w_sp] * len(sp_short) + [w_est]
+        w_sp = rem_w / len(sp_codes)
+        col_widths = [w_cod, w_desc, w_reg, w_min, w_obt, w_blk] + [w_sp] * len(sp_codes) + [w_est]
 
         t = Table(table_data, colWidths=col_widths, repeatRows=1)
         t.setStyle(TableStyle([
@@ -921,6 +954,13 @@ def generate_pdf_report_4_student(
             ("RIGHTPADDING", (0, 0), (-1, -1), 2),
         ]))
         story.append(t)
+
+    legend_html = (
+        "<b>Legenda de Espécies:</b> "
+        + " &nbsp;|&nbsp; ".join(f"<b>{code}</b> = {label}" for code, _, label in REPORT_4_SPECIES_CODES)
+        + " &nbsp;|&nbsp; <b>Any</b> = Any specie &nbsp;|&nbsp; <b>-</b> = Espécie não aplicável à subcompetência."
+    )
+    story.append(Paragraph(legend_html, styles["FootNote"]))
 
     doc.build(story, onFirstPage=_add_page_number, onLaterPages=_add_page_number)
     return buf.getvalue()
