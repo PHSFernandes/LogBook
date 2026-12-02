@@ -18,6 +18,7 @@ from rules_data import (
     get_default_rules_list,
 )
 from report_generators import (
+    SPECIES_LEGEND_TEXT,
     get_report_1_col_colors,
     format_subject_display,
     format_course_year_label,
@@ -550,6 +551,7 @@ with tabs[3]:
                 st.caption(src_note_4)
                 st.caption(f"Pré-visualização: **{first_st}** ({len(df_preview)} linhas)")
                 st.dataframe(df_preview, width="stretch", hide_index=True)
+                st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência.")
 
                 if want_pdf_4:
                     if len(target_students_4) == 1:
@@ -591,7 +593,11 @@ with tabs[3]:
                             f"Curso: {curso_4} | Ano / Subject: {subj_disp_4} | Filtro: {modo_4}",
                             src_note_4,
                         )
-                    xlsx_b4 = to_excel_bytes(sheets, highlight_red_col="Status")
+                    xlsx_b4 = to_excel_bytes(
+                        sheets,
+                        highlight_red_col="Status",
+                        footer_note=f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência.",
+                    )
                     st.download_button(
                         "⬇️ Baixar Excel (.xlsx) — Competências por Aluno",
                         data=xlsx_b4,
