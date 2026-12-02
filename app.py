@@ -546,68 +546,116 @@ with tabs[3]:
             if not target_students_4:
                 st.warning("Nenhum estudante encontrado para os filtros aplicados.")
             else:
-                eval_dict = evaluate_student_competences(df_sub_s4, target_students_4, rules_df)
-                first_st = target_students_4[0]
-                df_preview = eval_dict[first_st]
-                if only_below_4:
-                    df_preview = df_preview[df_preview["Status"] == "Abaixo do Mínimo"]
-                st.caption(src_note_4)
-                st.caption(f"Pré-visualização: **{first_st}** ({len(df_preview)} linhas)")
-                st.dataframe(df_preview, width="stretch", hide_index=True)
-                st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.")
-                st.caption("Report criado por Paulo H S Fernandes")
+                with st.spinner(f"A calcular competências de {len(target_students_4)} estudante(s)..."):
+                    eval_dict = evaluate_student_competences(df_sub_s4, target_students_4, rules_df)
+
+                r4_payload = {
+                    "eval_dict": eval_dict,
+                    "target_students": list(target_students_4),
+                    "curso": curso_4,
+                    "sel_subj": list(sel_subj_4),
+                    "subj_tag": subj_tag_4,
+                    "subj_disp": subj_disp_4,
+                    "only_below": only_below_4,
+                    "modo": modo_4,
+                    "src_note": src_note_4,
+                    "pdf_bytes": None,
+                    "pdf_filename": None,
+                    "pdf_label": None,
+                    "pdf_mime": None,
+                    "xlsx_bytes": None,
+                    "xlsx_filename": None,
+                }
 
                 if want_pdf_4:
                     if len(target_students_4) == 1:
                         st_single = target_students_4[0]
-                        pdf_single = generate_pdf_report_4_student(
+                        r4_payload["pdf_bytes"] = generate_pdf_report_4_student(
                             st_single, eval_dict[st_single], curso_4, sel_subj_4, only_below_4, source_note=src_note_4
                         )
-                        st.download_button(
-                            f"⬇️ Baixar PDF — {st_single}",
-                            data=pdf_single,
-                            file_name=f"Competencias_{curso_4}_{st_single.replace(' ', '_')}.pdf",
-                            mime="application/pdf",
-                        )
+                        r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{st_single.replace(' ', '_')}.pdf"
+                        r4_payload["pdf_label"] = f"⬇️ Baixar PDF — {st_single}"
+                        r4_payload["pdf_mime"] = "application/pdf"
                     else:
                         zip_buf = io.BytesIO()
+                        prog_bar = st.progress(0, text=f"A gerar PDFs individuais (0/{len(target_students_4)})...")
+                        total_st = len(target_students_4)
                         with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-                            for st_name in target_students_4:
+                            for idx_st, st_name in enumerate(target_students_4, 1):
                                 pdf_st = generate_pdf_report_4_student(
                                     st_name, eval_dict[st_name], curso_4, sel_subj_4, only_below_4, source_note=src_note_4
                                 )
                                 safe_st = st_name.replace(" ", "_").replace("/", "-")
                                 zf.writestr(f"{curso_4}_{subj_tag_4}_{safe_st}.pdf", pdf_st)
-                        st.download_button(
-                            f"⬇️ Baixar ZIP com {len(target_students_4)} PDFs Individuais",
-                            data=zip_buf.getvalue(),
-                            file_name=f"Competencias_{curso_4}_{subj_tag_4}.zip",
-                            mime="application/zip",
-                        )
+                                if idx_st % 5 == 0 or idx_st == total_st:
+                                    prog_bar.progress(
+                                        idx_st / total_st,
+                                        text=f"A gerar PDFs individuais ({idx_st}/{total_st})..."
+                                    )
+                        prog_bar.empty()
+                        r4_payload["pdf_bytes"] = zip_buf.getvalue()
+                        r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{subj_tag_4}.zip"
+                        r4_payload["pdf_label"] = f"⬇️ Baixar ZIP com {total_st} PDFs Individuais"
+                        r4_payload["pdf_mime"] = "application/zip"
 
                 if want_xlsx_4:
-                    sheets = {}
-                    for st_name in target_students_4:
-                        df_s = eval_dict[st_name]
-                        if only_below_4:
-                            df_s = df_s[df_s["Status"] == "Abaixo do Mínimo"]
-                        sheets[st_name] = (
-                            df_s,
-                            f"COMPETÊNCIAS INDIVIDUAIS ({format_course_year_label(curso_4, sel_subj_4)}) — {st_name}",
-                            f"Curso: {curso_4} | Ano / Subject: {subj_disp_4} | Filtro: {modo_4}",
-                            src_note_4,
+                    with st.spinner("A gerar ficheiro Excel (.xlsx)..."):
+                        sheets = {}
+                        for st_name in target_students_4:
+                            df_s = eval_dict[st_name]
+                            if only_below_4:
+                                df_s = df_s[df_s["Status"] == "Abaixo do Mínimo"]
+                            sheets[st_name] = (
+                                df_s,
+                                f"COMPETÊNCIAS INDIVIDUAIS ({format_course_year_label(curso_4, sel_subj_4)}) — {st_name}",
+                                f"Curso: {curso_4} | Ano / Subject: {subj_disp_4} | Filtro: {modo_4}",
+                                src_note_4,
+                            )
+                        r4_payload["xlsx_bytes"] = to_excel_bytes(
+                            sheets,
+                            highlight_red_col="Status",
+                            footer_note=f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.",
                         )
-                    xlsx_b4 = to_excel_bytes(
-                        sheets,
-                        highlight_red_col="Status",
-                        footer_note=f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.",
-                    )
-                    st.download_button(
-                        "⬇️ Baixar Excel (.xlsx) — Competências por Aluno",
-                        data=xlsx_b4,
-                        file_name=f"Competencias_Alunos_{curso_4}_{subj_tag_4}.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    )
+                        r4_payload["xlsx_filename"] = f"Competencias_Alunos_{curso_4}_{subj_tag_4}.xlsx"
+
+                st.session_state["r4_result"] = r4_payload
+
+        if "r4_result" in st.session_state and st.session_state["r4_result"]:
+            r4_res = st.session_state["r4_result"]
+            dl_cols = st.columns(2)
+            if r4_res.get("pdf_bytes"):
+                dl_cols[0].download_button(
+                    r4_res["pdf_label"],
+                    data=r4_res["pdf_bytes"],
+                    file_name=r4_res["pdf_filename"],
+                    mime=r4_res["pdf_mime"],
+                    key="dl_r4_pdf",
+                )
+            if r4_res.get("xlsx_bytes"):
+                dl_cols[1].download_button(
+                    "⬇️ Baixar Excel (.xlsx) — Competências por Aluno",
+                    data=r4_res["xlsx_bytes"],
+                    file_name=r4_res["xlsx_filename"],
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    key="dl_r4_xlsx",
+                )
+
+            eval_dict_view = r4_res["eval_dict"]
+            students_view = r4_res["target_students"]
+            preview_st = st.selectbox(
+                "Pré-visualizar estudante na grelha abaixo:",
+                options=students_view,
+                index=0,
+                key="r4_preview_student",
+            )
+            df_preview = eval_dict_view[preview_st]
+            if r4_res["only_below"]:
+                df_preview = df_preview[df_preview["Status"] == "Abaixo do Mínimo"]
+            st.caption(r4_res["src_note"])
+            st.caption(f"Pré-visualização: **{preview_st}** ({len(df_preview)} linhas)")
+            st.dataframe(df_preview, width="stretch", hide_index=True)
+            st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.")
+            st.caption("Report criado por Paulo H S Fernandes")
 
 # ===========================================================================
 # TAB 5: REPORT GERENCIAL (COMPETÊNCIAS ABAIXO DO MÍNIMO)
