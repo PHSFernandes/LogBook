@@ -129,38 +129,64 @@ uploaded_files = st.sidebar.file_uploader(
     accept_multiple_files=True,
 )
 
+@st.cache_data(show_spinner="A processar ficheiro CSV...")
+def parse_uploaded_csv_cached(file_bytes: bytes, fname: str, course_choice: str):
+    """Lê e normaliza o CSV em cache para evitar reprocessamento de ficheiros grandes (>100 MB) a cada clique."""
+    header_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig", nrows=0)
+    cols_clean = [str(c).replace("\ufeff", "").strip().strip('"') for c in header_df.columns]
+
+    if "Perfil do Aprovador" in cols_clean:
+        raw_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig")
+        return "app", "Approval Control", prepare_approval_control(raw_df, course_choice, source_filename=fname)
+    elif "ID Case Instance" in cols_clean or "Data da Atividade" in cols_clean:
+        raw_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig")
+        return "act", "Clinical Activities", prepare_clinical_activities(raw_df, course_choice, source_filename=fname)
+    elif "Código da Subcompetência" in cols_clean:
+        needed_cols = [
+            c for c in header_df.columns
+            if str(c).replace("\ufeff", "").strip().strip('"') in {
+                "Nome", "Código da Subcompetência", "Espécie", "Subject", "Origem da atribuição"
+            }
+        ]
+        raw_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig", usecols=needed_cols)
+        return "sub", "Sub-Competences", prepare_subcompetences(raw_df, course_choice, source_filename=fname)
+    else:
+        return "unknown", "Desconhecido", pd.DataFrame()
+
+
 act_list = []
 app_list = []
 sub_list = []
 file_summary = []
 
 if uploaded_files:
-    for up in uploaded_files:
+    seen_files = set()
+    for idx_up, up in enumerate(uploaded_files):
         fname = up.name
+        if fname in seen_files:
+            st.sidebar.warning(f"Ficheiro duplicado ignorado: {fname}")
+            continue
+        seen_files.add(fname)
+
         detected_course = detect_course_from_filename(fname)
         _, ext_str = extract_date_from_filename(fname)
         course_choice = st.sidebar.selectbox(
             f"Curso de: {fname}",
             options=["MIMV", "LEV", "LCB"],
             index=["MIMV", "LEV", "LCB"].index(detected_course),
-            key=f"crs_{fname}",
+            key=f"crs_{idx_up}_{fname}",
         )
         try:
-            raw_df = pd.read_csv(up, encoding="utf-8-sig")
-            cols_clean = [str(c).replace("\ufeff", "").strip().strip('"') for c in raw_df.columns]
-
-            if "Perfil do Aprovador" in cols_clean:
-                norm_df = prepare_approval_control(raw_df, course_choice, source_filename=fname)
+            kind, label_tipo, norm_df = parse_uploaded_csv_cached(up.getvalue(), fname, course_choice)
+            if kind == "app":
                 app_list.append(norm_df)
-                file_summary.append((fname, course_choice, "Approval Control", len(norm_df), ext_str))
-            elif "ID Case Instance" in cols_clean or "Data da Atividade" in cols_clean:
-                norm_df = prepare_clinical_activities(raw_df, course_choice, source_filename=fname)
+                file_summary.append((fname, course_choice, label_tipo, len(norm_df), ext_str))
+            elif kind == "act":
                 act_list.append(norm_df)
-                file_summary.append((fname, course_choice, "Clinical Activities", len(norm_df), ext_str))
-            elif "Código da Subcompetência" in cols_clean:
-                norm_df = prepare_subcompetences(raw_df, course_choice, source_filename=fname)
+                file_summary.append((fname, course_choice, label_tipo, len(norm_df), ext_str))
+            elif kind == "sub":
                 sub_list.append(norm_df)
-                file_summary.append((fname, course_choice, "Sub-Competences", len(norm_df), ext_str))
+                file_summary.append((fname, course_choice, label_tipo, len(norm_df), ext_str))
             else:
                 st.sidebar.warning(f"Estrutura não reconhecida em: {fname}")
         except Exception as e:
