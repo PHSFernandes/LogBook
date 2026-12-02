@@ -19,6 +19,7 @@ from rules_data import (
 )
 from report_generators import (
     get_report_1_col_colors,
+    format_subject_display,
     format_course_year_label,
     extract_date_from_filename,
     build_source_note,
@@ -455,23 +456,41 @@ with tabs[3]:
             s for s in sorted(df_sub_c4["Subject_Clean"].unique().tolist())
             if s and s.lower() != "nan"
         ]
-        subj_4 = c2.selectbox("Ano / Subject", subjects_4, key="r4_subj")
+        sel_subj_4 = c2.multiselect(
+            "Ano / Subject (opcional — vazio = acumulado geral)",
+            subjects_4,
+            default=[],
+            key="r4_subj",
+        )
         origens_4 = sorted(df_sub_c4["Origem_Clean"].unique().tolist())
         sel_orig_4 = c3.multiselect("Origem da atribuição", origens_4, default=origens_4, key="r4_orig")
 
-        cumul_4 = st.checkbox(
-            "Considerar histórico acumulado do estudante (inclui anos anteriores e atribuições diretas sem Subject)",
-            value=True,
-            key="r4_cumul",
-        )
-        students_4 = sorted(df_sub_c4[df_sub_c4["Subject_Clean"] == subj_4]["Nome_Clean"].unique().tolist())
-        if cumul_4:
-            df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
+        if sel_subj_4:
+            cumul_4 = st.checkbox(
+                "Considerar histórico acumulado do estudante (inclui anos anteriores e atribuições diretas sem Subject)",
+                value=True,
+                key="r4_cumul",
+            )
+            students_4 = sorted([
+                n for n in df_sub_c4[df_sub_c4["Subject_Clean"].isin(sel_subj_4)]["Nome_Clean"].unique().tolist()
+                if n and n.lower() != "nan"
+            ])
+            if cumul_4:
+                df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
+            else:
+                df_sub_s4 = df_sub_c4[
+                    (df_sub_c4["Subject_Clean"].isin(sel_subj_4 + [""])) & (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
+                ]
         else:
-            df_sub_s4 = df_sub_c4[
-                (df_sub_c4["Subject_Clean"].isin([subj_4, ""])) & (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
-            ]
+            students_4 = sorted([
+                n for n in df_sub_c4["Nome_Clean"].unique().tolist()
+                if n and n.lower() != "nan"
+            ])
+            df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
+
         src_note_4 = build_source_note(df_sub_c4)
+        subj_tag_4 = "_".join(sel_subj_4).replace(" ", "_") if sel_subj_4 else "Acumulado"
+        subj_disp_4 = format_subject_display(sel_subj_4)
 
         modo_4 = st.radio(
             "Conteúdo do relatório por aluno:",
@@ -482,7 +501,7 @@ with tabs[3]:
         only_below_4 = modo_4.startswith("Apenas")
 
         sel_students_4 = st.multiselect(
-            "Selecione os alunos (vazio = todos os alunos do ano selecionado)",
+            "Selecione os alunos (vazio = todos os alunos do filtro)",
             options=students_4,
             default=students_4[:1] if students_4 else [],
             key="r4_students",
@@ -510,7 +529,7 @@ with tabs[3]:
                     if len(target_students_4) == 1:
                         st_single = target_students_4[0]
                         pdf_single = generate_pdf_report_4_student(
-                            st_single, eval_dict[st_single], curso_4, subj_4, only_below_4, source_note=src_note_4
+                            st_single, eval_dict[st_single], curso_4, sel_subj_4, only_below_4, source_note=src_note_4
                         )
                         st.download_button(
                             f"⬇️ Baixar PDF — {st_single}",
@@ -523,14 +542,14 @@ with tabs[3]:
                         with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
                             for st_name in target_students_4:
                                 pdf_st = generate_pdf_report_4_student(
-                                    st_name, eval_dict[st_name], curso_4, subj_4, only_below_4, source_note=src_note_4
+                                    st_name, eval_dict[st_name], curso_4, sel_subj_4, only_below_4, source_note=src_note_4
                                 )
                                 safe_st = st_name.replace(" ", "_").replace("/", "-")
-                                zf.writestr(f"{curso_4}_{subj_4}_{safe_st}.pdf", pdf_st)
+                                zf.writestr(f"{curso_4}_{subj_tag_4}_{safe_st}.pdf", pdf_st)
                         st.download_button(
                             f"⬇️ Baixar ZIP com {len(target_students_4)} PDFs Individuais",
                             data=zip_buf.getvalue(),
-                            file_name=f"Competencias_{curso_4}_{subj_4.replace(' ', '_')}.zip",
+                            file_name=f"Competencias_{curso_4}_{subj_tag_4}.zip",
                             mime="application/zip",
                         )
 
@@ -542,15 +561,15 @@ with tabs[3]:
                             df_s = df_s[df_s["Status"] == "Abaixo do Mínimo"]
                         sheets[st_name] = (
                             df_s,
-                            f"COMPETÊNCIAS INDIVIDUAIS ({format_course_year_label(curso_4, subj_4)}) — {st_name}",
-                            f"Curso: {curso_4} | Ano: {subj_4} | Filtro: {modo_4}",
+                            f"COMPETÊNCIAS INDIVIDUAIS ({format_course_year_label(curso_4, sel_subj_4)}) — {st_name}",
+                            f"Curso: {curso_4} | Ano / Subject: {subj_disp_4} | Filtro: {modo_4}",
                             src_note_4,
                         )
                     xlsx_b4 = to_excel_bytes(sheets, highlight_red_col="Status")
                     st.download_button(
                         "⬇️ Baixar Excel (.xlsx) — Competências por Aluno",
                         data=xlsx_b4,
-                        file_name=f"Competencias_Alunos_{curso_4}_{subj_4.replace(' ', '_')}.xlsx",
+                        file_name=f"Competencias_Alunos_{curso_4}_{subj_tag_4}.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     )
 
@@ -571,52 +590,74 @@ with tabs[4]:
             s for s in sorted(df_sub_c5["Subject_Clean"].unique().tolist())
             if s and s.lower() != "nan"
         ]
-        subj_5 = c2.selectbox("Ano / Subject", subjects_5, key="r5_subj")
+        sel_subj_5 = c2.multiselect(
+            "Ano / Subject (opcional — vazio = acumulado geral)",
+            subjects_5,
+            default=[],
+            key="r5_subj",
+        )
         src_note_5 = build_source_note(df_sub_c5)
 
-        cumul_5 = st.checkbox(
-            "Considerar histórico acumulado dos estudantes (inclui anos anteriores e atribuições diretas sem Subject)",
-            value=True,
-            key="r5_cumul",
-        )
+        if sel_subj_5:
+            cumul_5 = st.checkbox(
+                "Considerar histórico acumulado dos estudantes (inclui anos anteriores e atribuições diretas sem Subject)",
+                value=True,
+                key="r5_cumul",
+            )
+        else:
+            cumul_5 = True
+
+        subj_tag_5 = "_".join(sel_subj_5).replace(" ", "_") if sel_subj_5 else "Acumulado"
+        subj_disp_5 = format_subject_display(sel_subj_5)
 
         ce1, ce2 = st.columns(2)
         want_pdf_5 = ce1.checkbox("Exportar PDF", value=True, key="r5_pdf")
         want_xlsx_5 = ce2.checkbox("Exportar Excel (.xlsx)", value=False, key="r5_xlsx")
 
         if st.button("Gerar Report 5 (Gerencial)", type="primary"):
-            students_5 = sorted(df_sub_c5[df_sub_c5["Subject_Clean"] == subj_5]["Nome_Clean"].unique().tolist())
-            if cumul_5:
-                df_sub_s5 = df_sub_c5
+            if sel_subj_5:
+                students_5 = sorted([
+                    n for n in df_sub_c5[df_sub_c5["Subject_Clean"].isin(sel_subj_5)]["Nome_Clean"].unique().tolist()
+                    if n and n.lower() != "nan"
+                ])
+                if cumul_5:
+                    df_sub_s5 = df_sub_c5
+                else:
+                    df_sub_s5 = df_sub_c5[df_sub_c5["Subject_Clean"].isin(sel_subj_5 + [""])]
             else:
-                df_sub_s5 = df_sub_c5[df_sub_c5["Subject_Clean"].isin([subj_5, ""])]
+                students_5 = sorted([
+                    n for n in df_sub_c5["Nome_Clean"].unique().tolist()
+                    if n and n.lower() != "nan"
+                ])
+                df_sub_s5 = df_sub_c5
+
             eval_dict_5 = evaluate_student_competences(df_sub_s5, students_5, rules_df)
-            df_ger = build_report_5_managerial(eval_dict_5, curso_5, subj_5)
+            df_ger = build_report_5_managerial(eval_dict_5, curso_5, sel_subj_5)
 
             st.caption(src_note_5)
             st.dataframe(df_ger, width="stretch", hide_index=True)
 
             if want_pdf_5 and not df_ger.empty:
-                pdf_b5 = generate_pdf_report_5(df_ger, curso_5, subj_5, source_note=src_note_5)
+                pdf_b5 = generate_pdf_report_5(df_ger, curso_5, sel_subj_5, source_note=src_note_5)
                 st.download_button(
                     "⬇️ Baixar PDF — Report Gerencial",
                     data=pdf_b5,
-                    file_name=f"Report_Gerencial_Competencias_{curso_5}_{subj_5.replace(' ', '_')}.pdf",
+                    file_name=f"Report_Gerencial_Competencias_{curso_5}_{subj_tag_5}.pdf",
                     mime="application/pdf",
                 )
             if want_xlsx_5 and not df_ger.empty:
                 xlsx_b5 = to_excel_bytes({
                     "Gerencial Abaixo Mínimo": (
                         df_ger,
-                        f"RELATÓRIO GERENCIAL — COMPETÊNCIAS ABAIXO DO MÍNIMO ({format_course_year_label(curso_5, subj_5)})",
-                        f"Curso: {curso_5} | Ano / Subject: {subj_5} | Total de alunos avaliados: {len(students_5)}",
+                        f"RELATÓRIO GERENCIAL — COMPETÊNCIAS ABAIXO DO MÍNIMO ({format_course_year_label(curso_5, sel_subj_5)})",
+                        f"Curso: {curso_5} | Ano / Subject: {subj_disp_5} | Total de alunos avaliados: {len(students_5)}",
                         src_note_5,
                     )
                 })
                 st.download_button(
                     "⬇️ Baixar Excel (.xlsx) — Report Gerencial",
                     data=xlsx_b5,
-                    file_name=f"Report_Gerencial_Competencias_{curso_5}_{subj_5.replace(' ', '_')}.xlsx",
+                    file_name=f"Report_Gerencial_Competencias_{curso_5}_{subj_tag_5}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 )
 
