@@ -551,7 +551,7 @@ with tabs[3]:
                 st.caption(src_note_4)
                 st.caption(f"Pré-visualização: **{first_st}** ({len(df_preview)} linhas)")
                 st.dataframe(df_preview, width="stretch", hide_index=True)
-                st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência.")
+                st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.")
 
                 if want_pdf_4:
                     if len(target_students_4) == 1:
@@ -596,7 +596,7 @@ with tabs[3]:
                     xlsx_b4 = to_excel_bytes(
                         sheets,
                         highlight_red_col="Status",
-                        footer_note=f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência.",
+                        footer_note=f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.",
                     )
                     st.download_button(
                         "⬇️ Baixar Excel (.xlsx) — Competências por Aluno",
