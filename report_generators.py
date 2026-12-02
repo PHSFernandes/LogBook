@@ -551,11 +551,15 @@ def build_report_5_managerial(
         Lista_Alunos=("Aluno", lambda x: ", ".join(sorted(x))),
     ).reset_index()
 
-    merged = summary.merge(below_counts, on="Código", how="inner")
+    merged = summary.merge(below_counts, on="Código", how="left")
+    merged["Alunos_Abaixo"] = merged["Alunos_Abaixo"].fillna(0).astype(int)
+    merged["Lista_Alunos"] = merged["Lista_Alunos"].fillna("-")
     merged.insert(0, "Curso", curso)
     merged.insert(1, "Ano / Subject", format_subject_display(subject))
     merged["Total Alunos"] = total_students
-    merged["% Abaixo do Mínimo"] = (merged["Alunos_Abaixo"] / total_students * 100).round(1)
+    merged["% Abaixo do Mínimo"] = merged["Alunos_Abaixo"].apply(
+        lambda x: "Atingido" if x == 0 else f"{(x / total_students * 100):.1f}%"
+    )
 
     merged = merged.rename(columns={
         "Alunos_Abaixo": "Alunos Abaixo do Mínimo",
@@ -654,10 +658,13 @@ def _style_worksheet(
             max_len = max(max_len, min(len(val) + 3, 48))
         ws.column_dimensions[col_letter].width = max_len
 
+    foot_row = max_row + 2
     if footer_note:
-        foot_row = max_row + 2
         ws.cell(foot_row, 1, footer_note)
         ws.cell(foot_row, 1).font = Font(name="Calibri", size=9, italic=True, color="475569")
+        foot_row += 1
+    ws.cell(foot_row, 1, "Report criado por Paulo H S Fernandes")
+    ws.cell(foot_row, 1).font = Font(name="Calibri", size=9, bold=True, italic=True, color="1B365D")
 
     ws.freeze_panes = f"A{header_row + 1}"
 
@@ -743,7 +750,7 @@ def _add_page_number(canvas, doc):
     canvas.setFont("Helvetica", 7.5)
     canvas.setFillColor(colors.HexColor("#64748B"))
     dt_str = datetime.now().strftime("%d/%m/%Y %H:%M")
-    canvas.drawString(12 * mm, 8 * mm, f"Egas Moniz School of Health & Science — Emitido em {dt_str}")
+    canvas.drawString(12 * mm, 8 * mm, f"Egas Moniz School of Health & Science — Emitido em {dt_str} | Report criado por Paulo H S Fernandes")
     canvas.drawRightString(doc.pagesize[0] - 12 * mm, 8 * mm, f"Página {doc.page}")
     canvas.restoreState()
 
@@ -1001,7 +1008,7 @@ def generate_pdf_report_5(df: pd.DataFrame, curso: str, subject: str, source_not
             str(r["Mínimo"]),
             str(r["Alunos Abaixo do Mínimo"]),
             str(r["Total Alunos"]),
-            f"{r['% Abaixo do Mínimo']:.1f}%",
+            str(r["% Abaixo do Mínimo"]),
         ])
 
     avail_w = landscape(A4)[0] - 22 * mm
