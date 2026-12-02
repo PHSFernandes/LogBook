@@ -69,6 +69,17 @@ def format_subject_pt(subject: str) -> str:
     return s_no_lb or s
 
 
+def format_subject_display(subject) -> str:
+    """Retorna string legível para subtítulos e tabelas a partir de str ou list."""
+    if not subject:
+        return "Todos (Acumulado)"
+    if isinstance(subject, str):
+        s = subject.strip()
+        return s if s else "Todos (Acumulado)"
+    items = [str(x).strip() for x in subject if str(x).strip()]
+    return ", ".join(items) if items else "Todos (Acumulado)"
+
+
 def format_course_year_label(curso: str, subjects=None) -> str:
     """Retorna 'MIMV - 4º Ano' quando houver ano(s) selecionado(s), ou apenas 'MIMV' caso contrário."""
     if not subjects:
@@ -511,7 +522,7 @@ def build_report_5_managerial(
 
     merged = summary.merge(below_counts, on="Código", how="inner")
     merged.insert(0, "Curso", curso)
-    merged.insert(1, "Ano / Subject", subject)
+    merged.insert(1, "Ano / Subject", format_subject_display(subject))
     merged["Total Alunos"] = total_students
     merged["% Abaixo do Mínimo"] = (merged["Alunos_Abaixo"] / total_students * 100).round(1)
     merged["Media_Obtida"] = merged["Media_Obtida"].round(1)
@@ -846,7 +857,7 @@ def generate_pdf_report_4_student(
     story.append(Paragraph(f"RELATÓRIO INDIVIDUAL DE COMPETÊNCIAS — {curso_ano_4}", styles["InstHeader"]))
     story.append(Paragraph(
         f"<b>Estudante:</b> {student_name} &nbsp;|&nbsp; "
-        f"<b>Ano / Subject:</b> {subject} &nbsp;|&nbsp; "
+        f"<b>Ano / Subject:</b> {format_subject_display(subject)} &nbsp;|&nbsp; "
         f"<b>Filtro:</b> {modo_txt}",
         styles["InstSub"]
     ))
@@ -926,7 +937,7 @@ def generate_pdf_report_5(df: pd.DataFrame, curso: str, subject: str, source_not
     curso_ano_5 = format_course_year_label(curso, subject)
     story.append(Paragraph(f"RELATÓRIO GERENCIAL — COMPETÊNCIAS ABAIXO DO MÍNIMO ({curso_ano_5})", styles["InstHeader"]))
     story.append(Paragraph(
-        f"<b>Curso:</b> {curso} &nbsp;|&nbsp; <b>Ano / Subject:</b> {subject}",
+        f"<b>Curso:</b> {curso} &nbsp;|&nbsp; <b>Ano / Subject:</b> {format_subject_display(subject)}",
         styles["InstSub"]
     ))
     if source_note:
