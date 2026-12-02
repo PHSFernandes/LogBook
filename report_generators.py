@@ -496,6 +496,7 @@ def evaluate_student_competences(
                 block_statuses.append(f"{b['label']}: {b_obt}/{b_req}")
 
             total_obt = sum(sp_counts.get(sp, 0) for sp in applicable_species)
+            total_bruto = sum(sp_counts.values())
             status = "Atingido" if all_blocks_ok else "Abaixo do Mínimo"
             row_dict = {
                 "Código": code,
@@ -503,6 +504,7 @@ def evaluate_student_competences(
                 "Regra Espécies": pr["sp_rule"],
                 "Mínimo": pr["min_rule"],
                 "Obtido": total_obt,
+                "Total Bruto": total_bruto,
                 "Progresso Blocos": " | ".join(block_statuses),
                 "Status": status,
             }
@@ -538,9 +540,11 @@ def build_report_5_managerial(
     concat_df = pd.concat(all_dfs, ignore_index=True)
     below = concat_df[concat_df["Status"] == "Abaixo do Mínimo"]
 
-    summary = concat_df.groupby(["Código", "Subcompetência", "Regra Espécies", "Mínimo"], sort=False).agg(
-        Media_Obtida=("Obtido", "mean"),
-    ).reset_index()
+    summary = (
+        concat_df[["Código", "Subcompetência", "Regra Espécies", "Mínimo"]]
+        .drop_duplicates(subset=["Código"])
+        .reset_index(drop=True)
+    )
 
     below_counts = below.groupby("Código").agg(
         Alunos_Abaixo=("Aluno", "count"),
@@ -552,11 +556,9 @@ def build_report_5_managerial(
     merged.insert(1, "Ano / Subject", format_subject_display(subject))
     merged["Total Alunos"] = total_students
     merged["% Abaixo do Mínimo"] = (merged["Alunos_Abaixo"] / total_students * 100).round(1)
-    merged["Media_Obtida"] = merged["Media_Obtida"].round(1)
 
     merged = merged.rename(columns={
         "Alunos_Abaixo": "Alunos Abaixo do Mínimo",
-        "Media_Obtida": "Média Obtida",
         "Lista_Alunos": "Estudantes Pendentes",
     })
 
@@ -908,7 +910,7 @@ def generate_pdf_report_4_student(
         story.append(Paragraph("Nenhuma subcompetência pendente para os filtros selecionados.", styles["CellBold"]))
     else:
         sp_codes = [code for code, _, _ in REPORT_4_SPECIES_CODES]
-        headers = ["Cód.", "Subcompetência", "Regra", "Mín.", "Obt.", "Blocos"] + sp_codes + ["Estado"]
+        headers = ["Cód.", "Subcompetência", "Regra", "Mín.", "Obt.", "Total Bruto", "Blocos"] + sp_codes + ["Estado"]
         table_data = [[Paragraph(h, styles["HdrTxt"]) for h in headers]]
 
         for _, r in df_view.iterrows():
@@ -920,6 +922,7 @@ def generate_pdf_report_4_student(
                 Paragraph(str(r["Regra Espécies"]), styles["CellTxt"]),
                 str(r["Mínimo"]),
                 str(r["Obtido"]),
+                str(r.get("Total Bruto", r["Obtido"])),
                 Paragraph(str(r["Progresso Blocos"]), styles["CellTxt"]),
             ]
             for sp_code in sp_codes:
@@ -928,24 +931,25 @@ def generate_pdf_report_4_student(
             table_data.append(row_cells)
 
         avail_w = landscape(A4)[0] - 18 * mm
-        w_cod = 14 * mm
-        w_desc = 64 * mm
-        w_reg = 28 * mm
-        w_min = 12 * mm
-        w_obt = 11 * mm
-        w_blk = 34 * mm
-        w_est = 14 * mm
-        rem_w = avail_w - (w_cod + w_desc + w_reg + w_min + w_obt + w_blk + w_est)
+        w_cod = 13 * mm
+        w_desc = 58 * mm
+        w_reg = 26 * mm
+        w_min = 11 * mm
+        w_obt = 10 * mm
+        w_bruto = 12 * mm
+        w_blk = 32 * mm
+        w_est = 13 * mm
+        rem_w = avail_w - (w_cod + w_desc + w_reg + w_min + w_obt + w_bruto + w_blk + w_est)
         w_sp = rem_w / len(sp_codes)
-        col_widths = [w_cod, w_desc, w_reg, w_min, w_obt, w_blk] + [w_sp] * len(sp_codes) + [w_est]
+        col_widths = [w_cod, w_desc, w_reg, w_min, w_obt, w_bruto, w_blk] + [w_sp] * len(sp_codes) + [w_est]
 
         t = Table(table_data, colWidths=col_widths, repeatRows=1)
         t.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B365D")),
-            ("ALIGN", (3, 1), (4, -1), "CENTER"),
-            ("ALIGN", (6, 1), (-2, -1), "CENTER"),
+            ("ALIGN", (3, 1), (5, -1), "CENTER"),
+            ("ALIGN", (7, 1), (-2, -1), "CENTER"),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("FONTSIZE", (3, 1), (-2, -1), 6.8),
+            ("FONTSIZE", (3, 1), (-2, -1), 6.6),
             ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#CBD5E1")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
             ("TOPPADDING", (0, 0), (-1, -1), 2.5),
@@ -958,7 +962,9 @@ def generate_pdf_report_4_student(
     legend_html = (
         "<b>Legenda de Espécies:</b> "
         + " &nbsp;|&nbsp; ".join(f"<b>{code}</b> = {label}" for code, _, label in REPORT_4_SPECIES_CODES)
-        + " &nbsp;|&nbsp; <b>Any</b> = Any specie &nbsp;|&nbsp; <b>-</b> = Espécie não aplicável à subcompetência."
+        + " &nbsp;|&nbsp; <b>Any</b> = Any specie &nbsp;|&nbsp; <b>-</b> = Espécie não aplicável à subcompetência.<br/>"
+        "<b>Nota:</b> A coluna <b>Total Bruto</b> soma todas as competências realizadas sem levar em consideração os mínimos por espécie, "
+        "ou seja, inclui espécies não consideradas para contagem daquela competência (enquanto <b>Obt.</b> soma apenas as espécies válidas para a regra)."
     )
     story.append(Paragraph(legend_html, styles["FootNote"]))
 
@@ -984,7 +990,7 @@ def generate_pdf_report_5(df: pd.DataFrame, curso: str, subject: str, source_not
     if source_note:
         story.append(Paragraph(source_note, styles["SourceNote"]))
 
-    cols = ["Código", "Subcompetência", "Regra Espécies", "Mínimo", "Alunos Abaixo do Mínimo", "Total Alunos", "% Abaixo do Mínimo", "Média Obtida"]
+    cols = ["Código", "Subcompetência", "Regra Espécies", "Mínimo", "Alunos Abaixo do Mínimo", "Total Alunos", "% Abaixo do Mínimo"]
     table_data = [[Paragraph(c, styles["HdrTxt"]) for c in cols]]
 
     for _, r in df.iterrows():
@@ -996,13 +1002,12 @@ def generate_pdf_report_5(df: pd.DataFrame, curso: str, subject: str, source_not
             str(r["Alunos Abaixo do Mínimo"]),
             str(r["Total Alunos"]),
             f"{r['% Abaixo do Mínimo']:.1f}%",
-            f"{r['Média Obtida']:.1f}",
         ])
 
     avail_w = landscape(A4)[0] - 22 * mm
     col_widths = [
-        avail_w * 0.08, avail_w * 0.36, avail_w * 0.16, avail_w * 0.08,
-        avail_w * 0.08, avail_w * 0.08, avail_w * 0.08, avail_w * 0.08
+        avail_w * 0.08, avail_w * 0.40, avail_w * 0.18, avail_w * 0.08,
+        avail_w * 0.09, avail_w * 0.08, avail_w * 0.09
     ]
     t = Table(table_data, colWidths=col_widths, repeatRows=1)
     t.setStyle(TableStyle([
