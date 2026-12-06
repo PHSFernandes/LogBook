@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Plataforma PH de Emissão de Reports — Logbook (MIMV, LEV, LCB)
+Plataforma de Emissão de Reports do Logbook (MIMV, LEV, LCB)
 Egas Moniz School of Health & Science
 """
 
@@ -208,7 +208,7 @@ if file_summary:
 # ---------------------------------------------------------------------------
 # PÁGINA PRINCIPAL E AVISOS METODOLÓGICOS
 # ---------------------------------------------------------------------------
-st.title("📋 Plataforma de Emissão de Reports — Logbook Clínico")
+st.title("📋 Plataforma de Emissão de Reports do Logbook")
 
 with st.expander("📌 Notas Metodológicas e Exceções Configuradas (Ler antes da emissão)", expanded=True):
     st.markdown(
