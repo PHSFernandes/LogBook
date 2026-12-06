@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Plataforma de Emissão de Reports — Logbook Clínico (MIMV, LEV, LCB)
+Plataforma PH de Emissão de Reports — Logbook Clínico (MIMV, LEV, LCB)
 Egas Moniz School of Health & Science
 """
 
@@ -220,7 +220,7 @@ with st.expander("📌 Notas Metodológicas e Exceções Configuradas (Ler antes
           2. **`3-Su12` a `3-Su17` (*Suturas / QE*):** Desconsideradas até definição específica de registo.
           3. **`3-Su01` (*Preparing and sterilizing surgical instruments and equipment*):** Mantida sem mínimo definido até segunda ordem (não gera pendência).
           4. **Registos curriculares (`UC01`–`UC63`) e dissecções (`3-Diss1`–`3-Diss7`):** Não entram na matriz de subcompetências clínicas.
-          5. **Coorte 6.º Ano (5.º ano no ano letivo anterior):** Identifica estudantes com `5th Year Logbook` ou `5th Year Specialization Logbook` no ano letivo anterior (`01/09/2025` a `31/07/2026`) e contabiliza o acumulado até `31/07/2026` + 7 dias (`07/08/2026`), incluindo `direct_attribution`.
+          5. **Coorte 6.º Ano (apenas MIMV — 5.º ano no ano letivo anterior):** Identifica estudantes com `5th Year Logbook` ou `5th Year Specialization Logbook` no ano letivo anterior (`01/09/2025` a `31/07/2026`) e contabiliza o acumulado até `31/07/2026` + 7 dias (`07/08/2026`), incluindo `direct_attribution`.
         """
     )
 
@@ -485,10 +485,14 @@ with tabs[3]:
         curso_4 = c1.selectbox("Curso", cursos_4, key="r4_curso")
         df_sub_c4 = df_sub_all[df_sub_all["Curso_Tag"] == curso_4]
 
+        opcoes_criterio_4 = ["Ano / Subject (padrão)"]
+        if curso_4 == "MIMV":
+            opcoes_criterio_4.append("6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)")
+
         criterio_4 = c2.radio(
             "Critério de seleção / recorte",
-            options=["Ano / Subject (padrão)", "6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)"],
-            key="r4_criterio",
+            options=opcoes_criterio_4,
+            key=f"r4_criterio_{curso_4}",
         )
         origens_4 = sorted(df_sub_c4["Origem_Clean"].unique().tolist())
         sel_orig_4 = c3.multiselect("Origem da atribuição", origens_4, default=origens_4, key="r4_orig")
@@ -496,7 +500,7 @@ with tabs[3]:
         sel_subj_4 = []
         extra_sub_4 = ""
 
-        if criterio_4.startswith("6.º Ano"):
+        if curso_4 == "MIMV" and criterio_4.startswith("6.º Ano"):
             d_c4_1, d_c4_2, d_c4_3 = st.columns(3)
             dt_c4_ini = d_c4_1.date_input("Início 5.º ano (ano letivo anterior)", value=date(2025, 9, 1), format="DD-MM-YYYY", key="r4_c6_ini")
             dt_c4_fim = d_c4_2.date_input("Fim 5.º ano (ano letivo anterior)", value=date(2026, 7, 31), format="DD-MM-YYYY", key="r4_c6_fim")
@@ -512,9 +516,9 @@ with tabs[3]:
             df_sub_s4 = df_sub_6_4[df_sub_6_4["Origem_Clean"].isin(sel_orig_4)]
             sel_subj_4 = ["6th Year (Cohort 5th Year)"]
             extra_sub_4 = (
-                f"Coorte 6.º Ano (5th Year Logbook / 5th Year Specialization Logbook em "
+                f"Coorte 6.º Ano MIMV (5th Year Logbook / 5th Year Specialization Logbook em "
                 f"{dt_c4_ini.strftime('%d/%m/%Y')}–{dt_c4_fim.strftime('%d/%m/%Y')}) | "
-                f"Acumulado até {dt_c4_corte.strftime('%d/%m/%Y')} + direct_attribution"
+                f"Acumulado até {dt_c4_corte.strftime('%d/%m/%Y')} (+7 dias) + direct_attribution"
             )
             st.caption(f"Critério ativo: {extra_sub_4} | Alunos na coorte: {len(students_4)}")
         else:
@@ -709,10 +713,14 @@ with tabs[4]:
         curso_5 = c1.selectbox("Curso", cursos_5, key="r5_curso")
         df_sub_c5 = df_sub_all[df_sub_all["Curso_Tag"] == curso_5]
 
+        opcoes_criterio_5 = ["Ano / Subject (padrão)"]
+        if curso_5 == "MIMV":
+            opcoes_criterio_5.append("6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)")
+
         criterio_5 = c2.radio(
             "Critério de seleção / recorte",
-            options=["Ano / Subject (padrão)", "6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)"],
-            key="r5_criterio",
+            options=opcoes_criterio_5,
+            key=f"r5_criterio_{curso_5}",
         )
 
         sel_subj_5 = []
@@ -720,7 +728,7 @@ with tabs[4]:
         students_5 = []
         df_sub_s5 = pd.DataFrame()
 
-        if criterio_5.startswith("6.º Ano"):
+        if curso_5 == "MIMV" and criterio_5.startswith("6.º Ano"):
             d_c5_1, d_c5_2, d_c5_3 = st.columns(3)
             dt_c5_ini = d_c5_1.date_input("Início 5.º ano (ano letivo anterior)", value=date(2025, 9, 1), format="DD-MM-YYYY", key="r5_c6_ini")
             dt_c5_fim = d_c5_2.date_input("Fim 5.º ano (ano letivo anterior)", value=date(2026, 7, 31), format="DD-MM-YYYY", key="r5_c6_fim")
@@ -735,9 +743,9 @@ with tabs[4]:
             )
             sel_subj_5 = ["6th Year (Cohort 5th Year)"]
             extra_sub_5 = (
-                f"Coorte 6.º Ano (5th Year Logbook / 5th Year Specialization Logbook em "
+                f"Coorte 6.º Ano MIMV (5th Year Logbook / 5th Year Specialization Logbook em "
                 f"{dt_c5_ini.strftime('%d/%m/%Y')}–{dt_c5_fim.strftime('%d/%m/%Y')}) | "
-                f"Acumulado até {dt_c5_corte.strftime('%d/%m/%Y')} + direct_attribution"
+                f"Acumulado até {dt_c5_corte.strftime('%d/%m/%Y')} (+7 dias) + direct_attribution"
             )
             st.caption(f"Critério ativo: {extra_sub_5} | Alunos na coorte: {len(students_5)}")
         else:
@@ -769,7 +777,7 @@ with tabs[4]:
         want_xlsx_5 = ce2.checkbox("Exportar Excel (.xlsx)", value=False, key="r5_xlsx")
 
         if st.button("Gerar Report 5 (Gerencial)", type="primary"):
-            if not criterio_5.startswith("6.º Ano"):
+            if not (curso_5 == "MIMV" and criterio_5.startswith("6.º Ano")):
                 if sel_subj_5:
                     students_5 = sorted([
                         n for n in df_sub_c5[df_sub_c5["Subject_Clean"].isin(sel_subj_5)]["Nome_Clean"].unique().tolist()
