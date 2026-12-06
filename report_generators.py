@@ -6,8 +6,7 @@ para os 5 relatórios da Plataforma Logbook - Egas Moniz.
 
 import io
 import re
-import zipfile
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import pandas as pd
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -74,6 +73,7 @@ def get_report_1_col_colors() -> dict:
 
     cmap["Totais"] = ("1B365D", "EEF2F6")
     return cmap
+
 
 # ---------------------------------------------------------------------------
 # EXTRAÇÃO DE METADADOS DO NOME DO FICHEIRO E NORMALIZAÇÃO DOS CSVs
@@ -239,11 +239,7 @@ def prepare_approval_control(df_raw: pd.DataFrame, curso_tag: str, source_filena
     """
     Normaliza approval-control suportando o layout atual de 1 linha por log
     (com colunas 'Status de aprovação' e 'Sub-aprovador (Monitor)') e mantendo
-    retrocompatibilidade com exportações antigas:
-    - Pendente Monitor: Sub-aprovador (Monitor) preenchido E Status de aprovação == 'awaiting_approval'.
-    - Pendente Professor: (Sem monitor E Status == 'awaiting_approval')
-                          OU Status in ('conform_monitor', 'non_conform_monitor').
-    - Exclui 'approved', 'rejected' e qualquer registo com Estado do Log != 'AWAITING_APPROVAL'.
+    retrocompatibilidade com exportações antigas.
     """
     df = clean_columns(df_raw)
     ext_dt, ext_str = extract_date_from_filename(source_filename)
@@ -259,19 +255,16 @@ def prepare_approval_control(df_raw: pd.DataFrame, curso_tag: str, source_filena
 
     df_aw["Solicitado_Dt"] = parse_dt_series(df_aw["Solicitado para Aprovação em"])
 
-    # Layout novo (1 linha por log com colunas 'Sub-aprovador (Monitor)' e 'Status de aprovação')
     if "Sub-aprovador (Monitor)" in df_aw.columns and "Status de aprovação" in df_aw.columns:
         mon_col = df_aw["Sub-aprovador (Monitor)"].fillna("").astype(str).str.strip()
         sem_monitor = (mon_col == "") | (mon_col.str.lower() == "nan")
         status_aprov = df_aw["Status de aprovação"].fillna("").astype(str).str.strip().str.lower()
 
-        # 1. Pendente com o Monitor
         mask_mon = (~sem_monitor) & (status_aprov == "awaiting_approval")
         mon_pending = df_aw[mask_mon].copy()
         mon_pending["Perfil_Norm"] = "MONITOR"
         mon_pending["Nome_Aprovador_Clean"] = mon_col[mask_mon]
 
-        # 2. Pendente com o Professor (sem monitor em awaiting_approval OU já avaliado pelo monitor)
         mask_prof = (sem_monitor & (status_aprov == "awaiting_approval")) | (
             status_aprov.isin(["conform_monitor", "non_conform_monitor"])
         )
@@ -283,7 +276,6 @@ def prepare_approval_control(df_raw: pd.DataFrame, curso_tag: str, source_filena
 
         return pd.concat([mon_pending, prof_pending], ignore_index=True)
 
-    # Retrocompatibilidade com layout antigo (2 linhas por log: MONITOR e TEACHER)
     df_aw["Perfil_Norm"] = df_aw["Perfil do Aprovador"].fillna("").astype(str).str.strip().str.upper()
     df_aw["Nome_Aprovador_Clean"] = df_aw["Nome do Aprovador"].fillna("Sem Nome Atribuído").astype(str).str.strip()
 
@@ -304,6 +296,9 @@ def prepare_subcompetences(df_raw: pd.DataFrame, curso_tag: str, source_filename
     df = clean_columns(df_raw)
     ext_dt, ext_str = extract_date_from_filename(source_filename)
 
+    criacao_col = df["Criação do log"] if "Criação do log" in df.columns else pd.Series([pd.NA] * len(df), index=df.index)
+    criacao_dt = parse_dt_series(criacao_col)
+
     out = pd.DataFrame({
         "Curso_Tag": curso_tag,
         "Source_File": source_filename,
@@ -314,8 +309,47 @@ def prepare_subcompetences(df_raw: pd.DataFrame, curso_tag: str, source_filename
         "Especie_Clean": df["Espécie"].fillna("").astype(str).str.strip(),
         "Subject_Clean": df["Subject"].fillna("").astype(str).str.strip(),
         "Origem_Clean": df["Origem da atribuição"].fillna("").astype(str).str.strip(),
+        "Criacao_Log_Dt": criacao_dt,
     })
     return out
+
+
+def filter_sixth_year_cohort_subcompetences(
+    df_sub_curso: pd.DataFrame,
+    cohort_start: date = date(2025, 9, 1),
+    cohort_end: date = date(2026, 7, 31),
+    cutoff_date: date = date(2026, 8, 7),
+    cohort_subjects: list | None = None,
+) -> tuple[list[str], pd.DataFrame]:
+    """
+    Identifica alunos da coorte do 6.º ano (5.º ano no ano letivo anterior com Subject contendo '5th Year')
+    no intervalo [cohort_start, cohort_end] e retorna (lista_alunos, df_acumulado_ate_cutoff_mais_da).
+    """
+    if df_sub_curso.empty:
+        return [], df_sub_curso.copy()
+
+    subj_targets = cohort_subjects or ["5th Year Logbook", "5th Year Specialization Logbook"]
+    dt_series = df_sub_curso["Criacao_Log_Dt"] if "Criacao_Log_Dt" in df_sub_curso.columns else pd.Series(pd.NaT, index=df_sub_curso.index)
+    dt_dates = dt_series.dt.date
+
+    in_cohort_window = (
+        df_sub_curso["Subject_Clean"].isin(subj_targets)
+        & dt_dates.notna()
+        & (dt_dates >= cohort_start)
+        & (dt_dates <= cohort_end)
+    )
+    cohort_students = sorted([
+        n for n in df_sub_curso.loc[in_cohort_window, "Nome_Clean"].unique().tolist()
+        if n and str(n).lower() != "nan"
+    ])
+
+    is_da = df_sub_curso["Origem_Clean"].fillna("").astype(str).str.strip().str.lower() == "direct_attribution"
+    within_cutoff = dt_dates.notna() & (dt_dates <= cutoff_date)
+
+    df_filtered = df_sub_curso[
+        df_sub_curso["Nome_Clean"].isin(cohort_students) & (within_cutoff | is_da)
+    ].copy()
+    return cohort_students, df_filtered
 
 
 # ---------------------------------------------------------------------------
@@ -890,6 +924,7 @@ def generate_pdf_report_4_student(
     subject: str,
     only_below: bool,
     source_note: str = "",
+    extra_subtitle: str = "",
 ) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -904,12 +939,14 @@ def generate_pdf_report_4_student(
 
     curso_ano_4 = format_course_year_label(curso, subject)
     story.append(Paragraph(f"RELATÓRIO INDIVIDUAL DE COMPETÊNCIAS — {curso_ano_4}", styles["InstHeader"]))
-    story.append(Paragraph(
+    sub_line = (
         f"<b>Estudante:</b> {student_name} &nbsp;|&nbsp; "
         f"<b>Ano / Subject:</b> {format_subject_display(subject)} &nbsp;|&nbsp; "
-        f"<b>Filtro:</b> {modo_txt}",
-        styles["InstSub"]
-    ))
+        f"<b>Filtro:</b> {modo_txt}"
+    )
+    if extra_subtitle:
+        sub_line += f" &nbsp;|&nbsp; <b>Critério:</b> {extra_subtitle}"
+    story.append(Paragraph(sub_line, styles["InstSub"]))
     if source_note:
         story.append(Paragraph(source_note, styles["SourceNote"]))
 
@@ -979,7 +1016,13 @@ def generate_pdf_report_4_student(
     return buf.getvalue()
 
 
-def generate_pdf_report_5(df: pd.DataFrame, curso: str, subject: str, source_note: str = "") -> bytes:
+def generate_pdf_report_5(
+    df: pd.DataFrame,
+    curso: str,
+    subject: str,
+    source_note: str = "",
+    extra_subtitle: str = "",
+) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf, pagesize=landscape(A4),
@@ -990,10 +1033,10 @@ def generate_pdf_report_5(df: pd.DataFrame, curso: str, subject: str, source_not
 
     curso_ano_5 = format_course_year_label(curso, subject)
     story.append(Paragraph(f"RELATÓRIO GERENCIAL — COMPETÊNCIAS ABAIXO DO MÍNIMO ({curso_ano_5})", styles["InstHeader"]))
-    story.append(Paragraph(
-        f"<b>Curso:</b> {curso} &nbsp;|&nbsp; <b>Ano / Subject:</b> {format_subject_display(subject)}",
-        styles["InstSub"]
-    ))
+    sub_line_5 = f"<b>Curso:</b> {curso} &nbsp;|&nbsp; <b>Ano / Subject:</b> {format_subject_display(subject)}"
+    if extra_subtitle:
+        sub_line_5 += f" &nbsp;|&nbsp; <b>Critério:</b> {extra_subtitle}"
+    story.append(Paragraph(sub_line_5, styles["InstSub"]))
     if source_note:
         story.append(Paragraph(source_note, styles["SourceNote"]))
 
