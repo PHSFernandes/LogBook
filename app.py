@@ -8,13 +8,12 @@ import io
 import os
 import json
 import zipfile
-from datetime import date
+from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
 from rules_data import (
     ALL_SPECIES,
-    LIVESTOCK_SPECIES,
     get_default_rules_list,
 )
 from report_generators import (
@@ -27,6 +26,7 @@ from report_generators import (
     prepare_clinical_activities,
     prepare_approval_control,
     prepare_subcompetences,
+    filter_sixth_year_cohort_subcompetences,
     build_report_1_uc,
     build_report_2_3_delays,
     evaluate_student_competences,
@@ -130,6 +130,7 @@ uploaded_files = st.sidebar.file_uploader(
     accept_multiple_files=True,
 )
 
+
 @st.cache_data(show_spinner="A processar ficheiro CSV...")
 def parse_uploaded_csv_cached(file_bytes: bytes, fname: str, course_choice: str):
     """Lê e normaliza o CSV em cache para evitar reprocessamento de ficheiros grandes (>100 MB) a cada clique."""
@@ -146,7 +147,7 @@ def parse_uploaded_csv_cached(file_bytes: bytes, fname: str, course_choice: str)
         needed_cols = [
             c for c in header_df.columns
             if str(c).replace("\ufeff", "").strip().strip('"') in {
-                "Nome", "Código da Subcompetência", "Espécie", "Subject", "Origem da atribuição"
+                "Nome", "Código da Subcompetência", "Espécie", "Subject", "Origem da atribuição", "Criação do log"
             }
         ]
         raw_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig", usecols=needed_cols)
@@ -219,6 +220,7 @@ with st.expander("📌 Notas Metodológicas e Exceções Configuradas (Ler antes
           2. **`3-Su12` a `3-Su17` (*Suturas / QE*):** Desconsideradas até definição específica de registo.
           3. **`3-Su01` (*Preparing and sterilizing surgical instruments and equipment*):** Mantida sem mínimo definido até segunda ordem (não gera pendência).
           4. **Registos curriculares (`UC01`–`UC63`) e dissecções (`3-Diss1`–`3-Diss7`):** Não entram na matriz de subcompetências clínicas.
+          5. **Coorte 6.º Ano (5.º ano no ano letivo anterior):** Identifica estudantes com `5th Year Logbook` ou `5th Year Specialization Logbook` no ano letivo anterior (`01/09/2025` a `31/07/2026`) e contabiliza o acumulado até `31/07/2026` + 7 dias (`07/08/2026`), incluindo `direct_attribution`.
         """
     )
 
@@ -482,45 +484,76 @@ with tabs[3]:
         c1, c2, c3 = st.columns(3)
         curso_4 = c1.selectbox("Curso", cursos_4, key="r4_curso")
         df_sub_c4 = df_sub_all[df_sub_all["Curso_Tag"] == curso_4]
-        subjects_4 = [
-            s for s in sorted(df_sub_c4["Subject_Clean"].unique().tolist())
-            if s and s.lower() != "nan"
-        ]
-        sel_subj_4 = c2.multiselect(
-            "Ano / Subject (opcional — vazio = acumulado geral)",
-            subjects_4,
-            default=[],
-            key="r4_subj",
+
+        criterio_4 = c2.radio(
+            "Critério de seleção / recorte",
+            options=["Ano / Subject (padrão)", "6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)"],
+            key="r4_criterio",
         )
         origens_4 = sorted(df_sub_c4["Origem_Clean"].unique().tolist())
         sel_orig_4 = c3.multiselect("Origem da atribuição", origens_4, default=origens_4, key="r4_orig")
 
-        if sel_subj_4:
-            cumul_4 = st.checkbox(
-                "Considerar histórico acumulado do estudante (inclui anos anteriores e atribuições diretas sem Subject)",
-                value=True,
-                key="r4_cumul",
+        sel_subj_4 = []
+        extra_sub_4 = ""
+
+        if criterio_4.startswith("6.º Ano"):
+            d_c4_1, d_c4_2, d_c4_3 = st.columns(3)
+            dt_c4_ini = d_c4_1.date_input("Início 5.º ano (ano letivo anterior)", value=date(2025, 9, 1), format="DD-MM-YYYY", key="r4_c6_ini")
+            dt_c4_fim = d_c4_2.date_input("Fim 5.º ano (ano letivo anterior)", value=date(2026, 7, 31), format="DD-MM-YYYY", key="r4_c6_fim")
+            dt_c4_corte = d_c4_3.date_input("Corte acumulado (+7 dias)", value=date(2026, 7, 31) + timedelta(days=7), format="DD-MM-YYYY", key="r4_c6_corte")
+
+            students_4, df_sub_6_4 = filter_sixth_year_cohort_subcompetences(
+                df_sub_c4,
+                cohort_start=dt_c4_ini,
+                cohort_end=dt_c4_fim,
+                cutoff_date=dt_c4_corte,
+                cohort_subjects=["5th Year Logbook", "5th Year Specialization Logbook"],
             )
-            students_4 = sorted([
-                n for n in df_sub_c4[df_sub_c4["Subject_Clean"].isin(sel_subj_4)]["Nome_Clean"].unique().tolist()
-                if n and n.lower() != "nan"
-            ])
-            if cumul_4:
-                df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
-            else:
-                df_sub_s4 = df_sub_c4[
-                    (df_sub_c4["Subject_Clean"].isin(sel_subj_4 + [""])) & (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
-                ]
+            df_sub_s4 = df_sub_6_4[df_sub_6_4["Origem_Clean"].isin(sel_orig_4)]
+            sel_subj_4 = ["6th Year (Cohort 5th Year)"]
+            extra_sub_4 = (
+                f"Coorte 6.º Ano (5th Year Logbook / 5th Year Specialization Logbook em "
+                f"{dt_c4_ini.strftime('%d/%m/%Y')}–{dt_c4_fim.strftime('%d/%m/%Y')}) | "
+                f"Acumulado até {dt_c4_corte.strftime('%d/%m/%Y')} + direct_attribution"
+            )
+            st.caption(f"Critério ativo: {extra_sub_4} | Alunos na coorte: {len(students_4)}")
         else:
-            students_4 = sorted([
-                n for n in df_sub_c4["Nome_Clean"].unique().tolist()
-                if n and n.lower() != "nan"
-            ])
-            df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
+            subjects_4 = [
+                s for s in sorted(df_sub_c4["Subject_Clean"].unique().tolist())
+                if s and s.lower() != "nan"
+            ]
+            sel_subj_4 = st.multiselect(
+                "Ano / Subject (opcional — vazio = acumulado geral)",
+                subjects_4,
+                default=[],
+                key="r4_subj",
+            )
+            if sel_subj_4:
+                cumul_4 = st.checkbox(
+                    "Considerar histórico acumulado do estudante (inclui anos anteriores e atribuições diretas sem Subject)",
+                    value=True,
+                    key="r4_cumul",
+                )
+                students_4 = sorted([
+                    n for n in df_sub_c4[df_sub_c4["Subject_Clean"].isin(sel_subj_4)]["Nome_Clean"].unique().tolist()
+                    if n and n.lower() != "nan"
+                ])
+                if cumul_4:
+                    df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
+                else:
+                    df_sub_s4 = df_sub_c4[
+                        (df_sub_c4["Subject_Clean"].isin(sel_subj_4 + [""])) & (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
+                    ]
+            else:
+                students_4 = sorted([
+                    n for n in df_sub_c4["Nome_Clean"].unique().tolist()
+                    if n and n.lower() != "nan"
+                ])
+                df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
 
         src_note_4 = build_source_note(df_sub_c4)
         subj_tag_4 = "_".join(sel_subj_4).replace(" ", "_") if sel_subj_4 else "Acumulado"
-        subj_disp_4 = format_subject_display(sel_subj_4)
+        subj_disp_4 = extra_sub_4 if extra_sub_4 else format_subject_display(sel_subj_4)
 
         modo_4 = st.radio(
             "Conteúdo do relatório por aluno:",
@@ -556,6 +589,7 @@ with tabs[3]:
                     "sel_subj": list(sel_subj_4),
                     "subj_tag": subj_tag_4,
                     "subj_disp": subj_disp_4,
+                    "extra_sub": extra_sub_4,
                     "only_below": only_below_4,
                     "modo": modo_4,
                     "src_note": src_note_4,
@@ -571,7 +605,8 @@ with tabs[3]:
                     if len(target_students_4) == 1:
                         st_single = target_students_4[0]
                         r4_payload["pdf_bytes"] = generate_pdf_report_4_student(
-                            st_single, eval_dict[st_single], curso_4, sel_subj_4, only_below_4, source_note=src_note_4
+                            st_single, eval_dict[st_single], curso_4, sel_subj_4, only_below_4,
+                            source_note=src_note_4, extra_subtitle=extra_sub_4
                         )
                         r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{st_single.replace(' ', '_')}.pdf"
                         r4_payload["pdf_label"] = f"⬇️ Baixar PDF — {st_single}"
@@ -583,7 +618,8 @@ with tabs[3]:
                         with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
                             for idx_st, st_name in enumerate(target_students_4, 1):
                                 pdf_st = generate_pdf_report_4_student(
-                                    st_name, eval_dict[st_name], curso_4, sel_subj_4, only_below_4, source_note=src_note_4
+                                    st_name, eval_dict[st_name], curso_4, sel_subj_4, only_below_4,
+                                    source_note=src_note_4, extra_subtitle=extra_sub_4
                                 )
                                 safe_st = st_name.replace(" ", "_").replace("/", "-")
                                 zf.writestr(f"{curso_4}_{subj_tag_4}_{safe_st}.pdf", pdf_st)
@@ -652,6 +688,8 @@ with tabs[3]:
             if r4_res["only_below"]:
                 df_preview = df_preview[df_preview["Status"] == "Abaixo do Mínimo"]
             st.caption(r4_res["src_note"])
+            if r4_res.get("extra_sub"):
+                st.caption(f"Critério: {r4_res['extra_sub']}")
             st.caption(f"Pré-visualização: **{preview_st}** ({len(df_preview)} linhas)")
             st.dataframe(df_preview, width="stretch", hide_index=True)
             st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.")
@@ -670,60 +708,97 @@ with tabs[4]:
         c1, c2 = st.columns(2)
         curso_5 = c1.selectbox("Curso", cursos_5, key="r5_curso")
         df_sub_c5 = df_sub_all[df_sub_all["Curso_Tag"] == curso_5]
-        subjects_5 = [
-            s for s in sorted(df_sub_c5["Subject_Clean"].unique().tolist())
-            if s and s.lower() != "nan"
-        ]
-        sel_subj_5 = c2.multiselect(
-            "Ano / Subject (opcional — vazio = acumulado geral)",
-            subjects_5,
-            default=[],
-            key="r5_subj",
+
+        criterio_5 = c2.radio(
+            "Critério de seleção / recorte",
+            options=["Ano / Subject (padrão)", "6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)"],
+            key="r5_criterio",
         )
-        src_note_5 = build_source_note(df_sub_c5)
 
-        if sel_subj_5:
-            cumul_5 = st.checkbox(
-                "Considerar histórico acumulado dos estudantes (inclui anos anteriores e atribuições diretas sem Subject)",
-                value=True,
-                key="r5_cumul",
+        sel_subj_5 = []
+        extra_sub_5 = ""
+        students_5 = []
+        df_sub_s5 = pd.DataFrame()
+
+        if criterio_5.startswith("6.º Ano"):
+            d_c5_1, d_c5_2, d_c5_3 = st.columns(3)
+            dt_c5_ini = d_c5_1.date_input("Início 5.º ano (ano letivo anterior)", value=date(2025, 9, 1), format="DD-MM-YYYY", key="r5_c6_ini")
+            dt_c5_fim = d_c5_2.date_input("Fim 5.º ano (ano letivo anterior)", value=date(2026, 7, 31), format="DD-MM-YYYY", key="r5_c6_fim")
+            dt_c5_corte = d_c5_3.date_input("Corte acumulado (+7 dias)", value=date(2026, 7, 31) + timedelta(days=7), format="DD-MM-YYYY", key="r5_c6_corte")
+
+            students_5, df_sub_s5 = filter_sixth_year_cohort_subcompetences(
+                df_sub_c5,
+                cohort_start=dt_c5_ini,
+                cohort_end=dt_c5_fim,
+                cutoff_date=dt_c5_corte,
+                cohort_subjects=["5th Year Logbook", "5th Year Specialization Logbook"],
             )
+            sel_subj_5 = ["6th Year (Cohort 5th Year)"]
+            extra_sub_5 = (
+                f"Coorte 6.º Ano (5th Year Logbook / 5th Year Specialization Logbook em "
+                f"{dt_c5_ini.strftime('%d/%m/%Y')}–{dt_c5_fim.strftime('%d/%m/%Y')}) | "
+                f"Acumulado até {dt_c5_corte.strftime('%d/%m/%Y')} + direct_attribution"
+            )
+            st.caption(f"Critério ativo: {extra_sub_5} | Alunos na coorte: {len(students_5)}")
         else:
-            cumul_5 = True
+            subjects_5 = [
+                s for s in sorted(df_sub_c5["Subject_Clean"].unique().tolist())
+                if s and s.lower() != "nan"
+            ]
+            sel_subj_5 = st.multiselect(
+                "Ano / Subject (opcional — vazio = acumulado geral)",
+                subjects_5,
+                default=[],
+                key="r5_subj",
+            )
+            if sel_subj_5:
+                cumul_5 = st.checkbox(
+                    "Considerar histórico acumulado dos estudantes (inclui anos anteriores e atribuições diretas sem Subject)",
+                    value=True,
+                    key="r5_cumul",
+                )
+            else:
+                cumul_5 = True
 
+        src_note_5 = build_source_note(df_sub_c5)
         subj_tag_5 = "_".join(sel_subj_5).replace(" ", "_") if sel_subj_5 else "Acumulado"
-        subj_disp_5 = format_subject_display(sel_subj_5)
+        subj_disp_5 = extra_sub_5 if extra_sub_5 else format_subject_display(sel_subj_5)
 
         ce1, ce2 = st.columns(2)
         want_pdf_5 = ce1.checkbox("Exportar PDF", value=True, key="r5_pdf")
         want_xlsx_5 = ce2.checkbox("Exportar Excel (.xlsx)", value=False, key="r5_xlsx")
 
         if st.button("Gerar Report 5 (Gerencial)", type="primary"):
-            if sel_subj_5:
-                students_5 = sorted([
-                    n for n in df_sub_c5[df_sub_c5["Subject_Clean"].isin(sel_subj_5)]["Nome_Clean"].unique().tolist()
-                    if n and n.lower() != "nan"
-                ])
-                if cumul_5:
-                    df_sub_s5 = df_sub_c5
+            if not criterio_5.startswith("6.º Ano"):
+                if sel_subj_5:
+                    students_5 = sorted([
+                        n for n in df_sub_c5[df_sub_c5["Subject_Clean"].isin(sel_subj_5)]["Nome_Clean"].unique().tolist()
+                        if n and n.lower() != "nan"
+                    ])
+                    if cumul_5:
+                        df_sub_s5 = df_sub_c5
+                    else:
+                        df_sub_s5 = df_sub_c5[df_sub_c5["Subject_Clean"].isin(sel_subj_5 + [""])]
                 else:
-                    df_sub_s5 = df_sub_c5[df_sub_c5["Subject_Clean"].isin(sel_subj_5 + [""])]
-            else:
-                students_5 = sorted([
-                    n for n in df_sub_c5["Nome_Clean"].unique().tolist()
-                    if n and n.lower() != "nan"
-                ])
-                df_sub_s5 = df_sub_c5
+                    students_5 = sorted([
+                        n for n in df_sub_c5["Nome_Clean"].unique().tolist()
+                        if n and n.lower() != "nan"
+                    ])
+                    df_sub_s5 = df_sub_c5
 
             eval_dict_5 = evaluate_student_competences(df_sub_s5, students_5, rules_df)
             df_ger = build_report_5_managerial(eval_dict_5, curso_5, sel_subj_5)
 
             st.caption(src_note_5)
+            if extra_sub_5:
+                st.caption(f"Critério: {extra_sub_5}")
             st.dataframe(df_ger, width="stretch", hide_index=True)
             st.caption("Report criado por Paulo H S Fernandes")
 
             if want_pdf_5 and not df_ger.empty:
-                pdf_b5 = generate_pdf_report_5(df_ger, curso_5, sel_subj_5, source_note=src_note_5)
+                pdf_b5 = generate_pdf_report_5(
+                    df_ger, curso_5, sel_subj_5, source_note=src_note_5, extra_subtitle=extra_sub_5
+                )
                 st.download_button(
                     "⬇️ Baixar PDF — Report Gerencial",
                     data=pdf_b5,
