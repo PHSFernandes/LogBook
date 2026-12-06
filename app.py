@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Plataforma PH de Emissão de Reports — Logbook Clínico (MIMV, LEV, LCB)
+Plataforma PH de Emissão de Reports — Logbook (MIMV, LEV, LCB)
 Egas Moniz School of Health & Science
 """
 
