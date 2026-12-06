@@ -6,7 +6,7 @@ para os 5 relatórios da Plataforma Logbook - Egas Moniz.
 
 import io
 import re
-from datetime import datetime, date, timedelta
+from datetime import datetime, date
 import pandas as pd
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -323,7 +323,7 @@ def filter_sixth_year_cohort_subcompetences(
 ) -> tuple[list[str], pd.DataFrame]:
     """
     Identifica alunos da coorte do 6.º ano (5.º ano no ano letivo anterior com Subject contendo '5th Year')
-    no intervalo [cohort_start, cohort_end] e retorna (lista_alunos, df_acumulado_ate_cutoff_mais_da).
+    no intervalo [cohort_start, cohort_end] e retorna (lista_alunos, df_acumulado_ate_cutoff_mais_da)[span_5](start_span)[span_5](end_span)[span_6](start_span)[span_6](end_span).
     """
     if df_sub_curso.empty:
         return [], df_sub_curso.copy()
