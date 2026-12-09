@@ -27,6 +27,10 @@ from rules_data import (
     parse_rule_blocks,
 )
 
+LCB_INHERITED_NOTE_EN = (
+    "Note: Competences acquired up to the 3rd year of LCB were inherited and added to MIMV from the 4th year onwards."
+)
+
 REPORT_4_SPECIES_CODES = [
     ("D", "Dog", "Dog"),
     ("C", "Cat", "Cat"),
@@ -314,14 +318,14 @@ def prepare_subcompetences(df_raw: pd.DataFrame, curso_tag: str, source_filename
     return out
 
 
-def merge_lcb_to_mimv_subcompetences(df_sub_all: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+def merge_lcb_to_mimv_subcompetences(df_sub_all: pd.DataFrame) -> tuple[pd.DataFrame, int, set]:
     """
     Para alunos que transitam de LCB para MIMV (presentes em MIMV a partir do 4.º ano),
     soma as competências adquiridas até o 3.º ano de LCB (1st, 2nd e 3rd Year) ao MIMV.
-    Retorna (df_sub_com_lcb_somado, qtd_linhas_transferidas).
+    Retorna (df_sub_com_lcb_somado, qtd_linhas_transferidas, conjunto_alunos_com_heranca).
     """
     if df_sub_all.empty:
-        return df_sub_all.copy(), 0
+        return df_sub_all.copy(), 0, set()
 
     subj_s = df_sub_all["Subject_Clean"].fillna("").astype(str)
     is_1_to_3 = subj_s.str.contains(r"\b(?:1st|2nd|3rd)\s+Year\b", case=False, regex=True)
@@ -335,7 +339,7 @@ def merge_lcb_to_mimv_subcompetences(df_sub_all: pd.DataFrame) -> tuple[pd.DataF
     mimv_4plus_students = {n for n in mimv_4plus_students if n and str(n).lower() != "nan"}
 
     if not mimv_4plus_students:
-        return df_sub_all.copy(), 0
+        return df_sub_all.copy(), 0, set()
 
     lcb_transfer = df_sub_all[
         (df_sub_all["Curso_Tag"] == "LCB")
@@ -344,11 +348,15 @@ def merge_lcb_to_mimv_subcompetences(df_sub_all: pd.DataFrame) -> tuple[pd.DataF
     ].copy()
 
     if lcb_transfer.empty:
-        return df_sub_all.copy(), 0
+        return df_sub_all.copy(), 0, set()
 
+    inherited_students = {
+        n for n in lcb_transfer["Nome_Clean"].dropna().unique()
+        if n and str(n).lower() != "nan"
+    }
     lcb_transfer["Curso_Tag"] = "MIMV"
     combined = pd.concat([df_sub_all, lcb_transfer], ignore_index=True)
-    return combined, len(lcb_transfer)
+    return combined, len(lcb_transfer), inherited_students
 
 
 def filter_sixth_year_cohort_subcompetences(
@@ -748,12 +756,16 @@ def to_excel_bytes(
     footer_note: str = "",
 ) -> bytes:
     """
-    sheets_dict: {sheet_name: (df, title, subtitle, source_note)}
+    sheets_dict: {sheet_name: (df, title, subtitle, source_note) | (df, title, subtitle, source_note, sheet_footer)}
     """
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
     for sheet_name, item in sheets_dict.items():
-        if len(item) == 4:
+        sheet_footer = footer_note
+        if len(item) == 5:
+            df, title, subtitle, source_note, extra_foot = item
+            sheet_footer = f"{extra_foot} | {footer_note}" if (extra_foot and footer_note) else (extra_foot or footer_note)
+        elif len(item) == 4:
             df, title, subtitle, source_note = item
         else:
             df, title, subtitle = item
@@ -767,7 +779,7 @@ def to_excel_bytes(
         _style_worksheet(
             ws, title, subtitle, source_note=source_note,
             green_cols=green_cols, highlight_red_col=highlight_red_col,
-            col_color_map=col_color_map, footer_note=footer_note
+            col_color_map=col_color_map, footer_note=sheet_footer
         )
 
     buf = io.BytesIO()
@@ -962,6 +974,7 @@ def generate_pdf_report_4_student(
     only_below: bool,
     source_note: str = "",
     extra_subtitle: str = "",
+    inherited_from_lcb: bool = False,
 ) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -984,6 +997,8 @@ def generate_pdf_report_4_student(
     if extra_subtitle:
         sub_line += f" &nbsp;|&nbsp; <b>Critério:</b> {extra_subtitle}"
     story.append(Paragraph(sub_line, styles["InstSub"]))
+    if inherited_from_lcb:
+        story.append(Paragraph(f"<b>{LCB_INHERITED_NOTE_EN}</b>", styles["SourceNote"]))
     if source_note:
         story.append(Paragraph(source_note, styles["SourceNote"]))
 
@@ -1040,14 +1055,17 @@ def generate_pdf_report_4_student(
         ]))
         story.append(t)
 
-    legend_html = (
+    legend_parts = []
+    if inherited_from_lcb:
+        legend_parts.append(f"<b>{LCB_INHERITED_NOTE_EN}</b>")
+    legend_parts.append(
         "<b>Legenda de Espécies:</b> "
         + " &nbsp;|&nbsp; ".join(f"<b>{code}</b> = {label}" for code, _, label in REPORT_4_SPECIES_CODES)
         + " &nbsp;|&nbsp; <b>Any</b> = Any specie &nbsp;|&nbsp; <b>-</b> = Espécie não aplicável à subcompetência.<br/>"
         "<b>Nota:</b> A coluna <b>Total Bruto</b> soma todas as competências realizadas sem levar em consideração os mínimos por espécie, "
         "ou seja, inclui espécies não consideradas para contagem daquela competência (enquanto <b>Obt.</b> soma apenas as espécies válidas para a regra)."
     )
-    story.append(Paragraph(legend_html, styles["FootNote"]))
+    story.append(Paragraph("<br/>".join(legend_parts), styles["FootNote"]))
 
     doc.build(story, onFirstPage=_add_page_number, onLaterPages=_add_page_number)
     return buf.getvalue()
