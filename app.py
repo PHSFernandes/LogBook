@@ -26,6 +26,7 @@ from report_generators import (
     prepare_clinical_activities,
     prepare_approval_control,
     prepare_subcompetences,
+    merge_lcb_to_mimv_subcompetences,
     filter_sixth_year_cohort_subcompetences,
     build_report_1_uc,
     build_report_2_3_delays,
@@ -220,7 +221,8 @@ with st.expander("📌 Notas Metodológicas e Exceções Configuradas (Ler antes
           2. **`3-Su12` a `3-Su17` (*Suturas / QE*):** Desconsideradas até definição específica de registo.
           3. **`3-Su01` (*Preparing and sterilizing surgical instruments and equipment*):** Mantida sem mínimo definido até segunda ordem (não gera pendência).
           4. **Registos curriculares (`UC01`–`UC63`) e dissecções (`3-Diss1`–`3-Diss7`):** Não entram na matriz de subcompetências clínicas.
-          5. **Coorte 6.º Ano (apenas MIMV — 5.º ano no ano letivo anterior):** Identifica estudantes com `5th Year Logbook` ou `5th Year Specialization Logbook` no ano letivo anterior (`01/09/2025` a `31/07/2026`) e contabiliza o acumulado até `31/07/2026` + 7 dias (`07/08/2026`), incluindo `direct_attribution`.
+          5. **Transição LCB → MIMV:** Para alunos que passam de **LCB** para **MIMV** (presentes no MIMV a partir do 4.º ano), as competências adquiridas até o 3.º ano de **LCB** somam-se às competências no **MIMV**.
+          6. **Coorte 6.º Ano (apenas MIMV — 5.º ano no ano letivo anterior):** Identifica estudantes com `5th Year Logbook` ou `5th Year Specialization Logbook` no ano letivo anterior (`01/09/2025` a `31/07/2026`) e contabiliza o acumulado até `31/07/2026` + 7 dias (`07/08/2026`), incluindo `direct_attribution`.
         """
     )
 
@@ -483,7 +485,24 @@ with tabs[3]:
         cursos_4 = sorted(df_sub_all["Curso_Tag"].unique().tolist())
         c1, c2, c3 = st.columns(3)
         curso_4 = c1.selectbox("Curso", cursos_4, key="r4_curso")
-        df_sub_c4 = df_sub_all[df_sub_all["Curso_Tag"] == curso_4]
+
+        somar_lcb_4 = False
+        qtd_transf_4 = 0
+        if curso_4 == "MIMV":
+            somar_lcb_4 = st.checkbox(
+                "Somar competências até o 3.º ano de LCB para alunos que transitaram para o MIMV (4.º ano em diante)",
+                value=True,
+                key="r4_somar_lcb",
+            )
+            if somar_lcb_4:
+                df_sub_base_4, qtd_transf_4 = merge_lcb_to_mimv_subcompetences(df_sub_all)
+                df_sub_c4 = df_sub_base_4[df_sub_base_4["Curso_Tag"] == "MIMV"]
+                if qtd_transf_4 > 0:
+                    st.caption(f"Transição LCB → MIMV ativa: {qtd_transf_4} registo(s) até o 3.º ano de LCB somados.")
+            else:
+                df_sub_c4 = df_sub_all[df_sub_all["Curso_Tag"] == curso_4]
+        else:
+            df_sub_c4 = df_sub_all[df_sub_all["Curso_Tag"] == curso_4]
 
         opcoes_criterio_4 = ["Ano / Subject (padrão)"]
         if curso_4 == "MIMV":
@@ -520,6 +539,8 @@ with tabs[3]:
                 f"{dt_c4_ini.strftime('%d/%m/%Y')}–{dt_c4_fim.strftime('%d/%m/%Y')}) | "
                 f"Acumulado até {dt_c4_corte.strftime('%d/%m/%Y')} (+7 dias) + direct_attribution"
             )
+            if somar_lcb_4 and qtd_transf_4 > 0:
+                extra_sub_4 += " | + LCB (até 3.º ano)"
             st.caption(f"Critério ativo: {extra_sub_4} | Alunos na coorte: {len(students_4)}")
         else:
             subjects_4 = [
@@ -554,6 +575,9 @@ with tabs[3]:
                     if n and n.lower() != "nan"
                 ])
                 df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
+
+            if curso_4 == "MIMV" and somar_lcb_4 and qtd_transf_4 > 0:
+                extra_sub_4 = "Inclui competências até o 3.º ano de LCB para alunos no MIMV (4.º ano em diante)"
 
         src_note_4 = build_source_note(df_sub_c4)
         subj_tag_4 = "_".join(sel_subj_4).replace(" ", "_") if sel_subj_4 else "Acumulado"
@@ -711,7 +735,24 @@ with tabs[4]:
         cursos_5 = sorted(df_sub_all["Curso_Tag"].unique().tolist())
         c1, c2 = st.columns(2)
         curso_5 = c1.selectbox("Curso", cursos_5, key="r5_curso")
-        df_sub_c5 = df_sub_all[df_sub_all["Curso_Tag"] == curso_5]
+
+        somar_lcb_5 = False
+        qtd_transf_5 = 0
+        if curso_5 == "MIMV":
+            somar_lcb_5 = st.checkbox(
+                "Somar competências até o 3.º ano de LCB para alunos que transitaram para o MIMV (4.º ano em diante)",
+                value=True,
+                key="r5_somar_lcb",
+            )
+            if somar_lcb_5:
+                df_sub_base_5, qtd_transf_5 = merge_lcb_to_mimv_subcompetences(df_sub_all)
+                df_sub_c5 = df_sub_base_5[df_sub_base_5["Curso_Tag"] == "MIMV"]
+                if qtd_transf_5 > 0:
+                    st.caption(f"Transição LCB → MIMV ativa: {qtd_transf_5} registo(s) até o 3.º ano de LCB somados.")
+            else:
+                df_sub_c5 = df_sub_all[df_sub_all["Curso_Tag"] == curso_5]
+        else:
+            df_sub_c5 = df_sub_all[df_sub_all["Curso_Tag"] == curso_5]
 
         opcoes_criterio_5 = ["Ano / Subject (padrão)"]
         if curso_5 == "MIMV":
@@ -747,6 +788,8 @@ with tabs[4]:
                 f"{dt_c5_ini.strftime('%d/%m/%Y')}–{dt_c5_fim.strftime('%d/%m/%Y')}) | "
                 f"Acumulado até {dt_c5_corte.strftime('%d/%m/%Y')} (+7 dias) + direct_attribution"
             )
+            if somar_lcb_5 and qtd_transf_5 > 0:
+                extra_sub_5 += " | + LCB (até 3.º ano)"
             st.caption(f"Critério ativo: {extra_sub_5} | Alunos na coorte: {len(students_5)}")
         else:
             subjects_5 = [
@@ -767,6 +810,9 @@ with tabs[4]:
                 )
             else:
                 cumul_5 = True
+
+            if curso_5 == "MIMV" and somar_lcb_5 and qtd_transf_5 > 0:
+                extra_sub_5 = "Inclui competências até o 3.º ano de LCB para alunos no MIMV (4.º ano em diante)"
 
         src_note_5 = build_source_note(df_sub_c5)
         subj_tag_5 = "_".join(sel_subj_5).replace(" ", "_") if sel_subj_5 else "Acumulado"
