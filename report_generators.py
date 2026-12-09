@@ -314,6 +314,43 @@ def prepare_subcompetences(df_raw: pd.DataFrame, curso_tag: str, source_filename
     return out
 
 
+def merge_lcb_to_mimv_subcompetences(df_sub_all: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """
+    Para alunos que transitam de LCB para MIMV (presentes em MIMV a partir do 4.º ano),
+    soma as competências adquiridas até o 3.º ano de LCB (1st, 2nd e 3rd Year) ao MIMV.
+    Retorna (df_sub_com_lcb_somado, qtd_linhas_transferidas).
+    """
+    if df_sub_all.empty:
+        return df_sub_all.copy(), 0
+
+    subj_s = df_sub_all["Subject_Clean"].fillna("").astype(str)
+    is_1_to_3 = subj_s.str.contains(r"\b(?:1st|2nd|3rd)\s+Year\b", case=False, regex=True)
+
+    mimv_4plus_students = set(
+        df_sub_all.loc[
+            (df_sub_all["Curso_Tag"] == "MIMV") & (~is_1_to_3),
+            "Nome_Clean",
+        ].dropna().unique()
+    )
+    mimv_4plus_students = {n for n in mimv_4plus_students if n and str(n).lower() != "nan"}
+
+    if not mimv_4plus_students:
+        return df_sub_all.copy(), 0
+
+    lcb_transfer = df_sub_all[
+        (df_sub_all["Curso_Tag"] == "LCB")
+        & is_1_to_3
+        & df_sub_all["Nome_Clean"].isin(mimv_4plus_students)
+    ].copy()
+
+    if lcb_transfer.empty:
+        return df_sub_all.copy(), 0
+
+    lcb_transfer["Curso_Tag"] = "MIMV"
+    combined = pd.concat([df_sub_all, lcb_transfer], ignore_index=True)
+    return combined, len(lcb_transfer)
+
+
 def filter_sixth_year_cohort_subcompetences(
     df_sub_curso: pd.DataFrame,
     cohort_start: date = date(2025, 9, 1),
@@ -323,7 +360,7 @@ def filter_sixth_year_cohort_subcompetences(
 ) -> tuple[list[str], pd.DataFrame]:
     """
     Identifica alunos da coorte do 6.º ano (5.º ano no ano letivo anterior com Subject contendo '5th Year')
-    no intervalo [cohort_start, cohort_end] e retorna (lista_alunos, df_acumulado_ate_cutoff_mais_da)[span_5](start_span)[span_5](end_span)[span_6](start_span)[span_6](end_span).
+    no intervalo [cohort_start, cohort_end] e retorna (lista_alunos, df_acumulado_ate_cutoff_mais_da).
     """
     if df_sub_curso.empty:
         return [], df_sub_curso.copy()
