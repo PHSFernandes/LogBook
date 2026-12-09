@@ -17,6 +17,7 @@ from rules_data import (
     get_default_rules_list,
 )
 from report_generators import (
+    LCB_INHERITED_NOTE_EN,
     SPECIES_LEGEND_TEXT,
     get_report_1_col_colors,
     format_subject_display,
@@ -488,6 +489,7 @@ with tabs[3]:
 
         somar_lcb_4 = False
         qtd_transf_4 = 0
+        inherited_students_4 = set()
         if curso_4 == "MIMV":
             somar_lcb_4 = st.checkbox(
                 "Somar competências até o 3.º ano de LCB para alunos que transitaram para o MIMV (4.º ano em diante)",
@@ -495,7 +497,7 @@ with tabs[3]:
                 key="r4_somar_lcb",
             )
             if somar_lcb_4:
-                df_sub_base_4, qtd_transf_4 = merge_lcb_to_mimv_subcompetences(df_sub_all)
+                df_sub_base_4, qtd_transf_4, inherited_students_4 = merge_lcb_to_mimv_subcompetences(df_sub_all)
                 df_sub_c4 = df_sub_base_4[df_sub_base_4["Curso_Tag"] == "MIMV"]
                 if qtd_transf_4 > 0:
                     st.caption(f"Transição LCB → MIMV ativa: {qtd_transf_4} registo(s) até o 3.º ano de LCB somados.")
@@ -613,6 +615,7 @@ with tabs[3]:
                 r4_payload = {
                     "eval_dict": eval_dict,
                     "target_students": list(target_students_4),
+                    "inherited_students": set(inherited_students_4),
                     "curso": curso_4,
                     "sel_subj": list(sel_subj_4),
                     "subj_tag": subj_tag_4,
@@ -634,7 +637,8 @@ with tabs[3]:
                         st_single = target_students_4[0]
                         r4_payload["pdf_bytes"] = generate_pdf_report_4_student(
                             st_single, eval_dict[st_single], curso_4, sel_subj_4, only_below_4,
-                            source_note=src_note_4, extra_subtitle=extra_sub_4
+                            source_note=src_note_4, extra_subtitle=extra_sub_4,
+                            inherited_from_lcb=(st_single in inherited_students_4),
                         )
                         r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{st_single.replace(' ', '_')}.pdf"
                         r4_payload["pdf_label"] = f"⬇️ Baixar PDF — {st_single}"
@@ -647,7 +651,8 @@ with tabs[3]:
                             for idx_st, st_name in enumerate(target_students_4, 1):
                                 pdf_st = generate_pdf_report_4_student(
                                     st_name, eval_dict[st_name], curso_4, sel_subj_4, only_below_4,
-                                    source_note=src_note_4, extra_subtitle=extra_sub_4
+                                    source_note=src_note_4, extra_subtitle=extra_sub_4,
+                                    inherited_from_lcb=(st_name in inherited_students_4),
                                 )
                                 safe_st = st_name.replace(" ", "_").replace("/", "-")
                                 zf.writestr(f"{curso_4}_{subj_tag_4}_{safe_st}.pdf", pdf_st)
@@ -669,11 +674,13 @@ with tabs[3]:
                             df_s = eval_dict[st_name]
                             if only_below_4:
                                 df_s = df_s[df_s["Status"] == "Abaixo do Mínimo"]
+                            is_inh = st_name in inherited_students_4
                             sheets[st_name] = (
                                 df_s,
                                 f"COMPETÊNCIAS INDIVIDUAIS ({format_course_year_label(curso_4, sel_subj_4)}) — {st_name}",
                                 f"Curso: {curso_4} | Ano / Subject: {subj_disp_4} | Filtro: {modo_4}",
                                 src_note_4,
+                                LCB_INHERITED_NOTE_EN if is_inh else "",
                             )
                         r4_payload["xlsx_bytes"] = to_excel_bytes(
                             sheets,
@@ -706,6 +713,7 @@ with tabs[3]:
 
             eval_dict_view = r4_res["eval_dict"]
             students_view = r4_res["target_students"]
+            inherited_view = r4_res.get("inherited_students", set())
             preview_st = st.selectbox(
                 "Pré-visualizar estudante na grelha abaixo:",
                 options=students_view,
@@ -718,8 +726,12 @@ with tabs[3]:
             st.caption(r4_res["src_note"])
             if r4_res.get("extra_sub"):
                 st.caption(f"Critério: {r4_res['extra_sub']}")
+            if preview_st in inherited_view:
+                st.info(LCB_INHERITED_NOTE_EN)
             st.caption(f"Pré-visualização: **{preview_st}** ({len(df_preview)} linhas)")
             st.dataframe(df_preview, width="stretch", hide_index=True)
+            if preview_st in inherited_view:
+                st.caption(LCB_INHERITED_NOTE_EN)
             st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.")
             st.caption("Report criado por Paulo H S Fernandes")
 
@@ -745,7 +757,7 @@ with tabs[4]:
                 key="r5_somar_lcb",
             )
             if somar_lcb_5:
-                df_sub_base_5, qtd_transf_5 = merge_lcb_to_mimv_subcompetences(df_sub_all)
+                df_sub_base_5, qtd_transf_5, _ = merge_lcb_to_mimv_subcompetences(df_sub_all)
                 df_sub_c5 = df_sub_base_5[df_sub_base_5["Curso_Tag"] == "MIMV"]
                 if qtd_transf_5 > 0:
                     st.caption(f"Transição LCB → MIMV ativa: {qtd_transf_5} registo(s) até o 3.º ano de LCB somados.")
