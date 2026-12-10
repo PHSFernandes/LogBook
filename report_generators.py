@@ -412,9 +412,15 @@ def build_report_1_uc(
 ) -> tuple[pd.DataFrame, dict]:
     """
     Gera matriz Alunos x Espécies + Totais (Total Geral, Espécie Pecuária, Animais de Cia, Equinos)
-    para uma UC no período e filtros configurados.
+    para uma UC no período e filtros configurados, excluindo registos com
+    Origem da atribuição == 'direct_attribution'.
     """
     df = df_act_exp.copy()
+    if "Origem da atribuição" in df.columns:
+        origem_norm = df["Origem da atribuição"].fillna("").astype(str).str.strip().str.lower()
+        df = df[origem_norm != "direct_attribution"].copy()
+
+    df_base_curso = df.copy()
     df = df[(df["Data_Atividade_Dt"] >= dt_start) & (df["Data_Atividade_Dt"] <= dt_end)]
 
     if subject_filter:
@@ -430,7 +436,7 @@ def build_report_1_uc(
         df_sp = df_sp[df_sp["Especie_Item"].isin(selected_species)]
 
     if subject_filter:
-        all_students = sorted(df_act_exp[df_act_exp["Subject"].isin(subject_filter)]["Aluno"].unique())
+        all_students = sorted(df_base_curso[df_base_curso["Subject"].isin(subject_filter)]["Aluno"].unique())
     else:
         all_students = sorted(df_sp["Aluno"].unique())
 
@@ -902,7 +908,7 @@ def generate_pdf_report_1(df: pd.DataFrame, meta: dict, curso: str) -> bytes:
         "<font color='#1E6B38'><b>■ Verde — Espécie Pecuária</b></font> (Swine, Ovine, Bovine, Goat, Poultry) &nbsp;|&nbsp; "
         "<font color='#155E75'><b>■ Azul — Animais de Cia</b></font> (Dog, Cat, Exotic - Bird, Exotic - Others, Exotic - Rodents, Rabbit, Fish) &nbsp;|&nbsp; "
         "<font color='#9A5B13'><b>■ Âmbar — Equinos</b></font> (Equine).<br/>"
-        "Nota: Contabilizados apenas registos com estado 'Approved' e atribuições diretas ('Approved como DA').",
+        "Nota: Contabilizados apenas registos com estado 'Approved' e excluídos os casos com Origem da atribuição 'direct_attribution'.",
         styles["FootNote"]
     ))
     doc.build(story, onFirstPage=_add_page_number, onLaterPages=_add_page_number)
