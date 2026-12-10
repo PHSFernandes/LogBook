@@ -215,7 +215,7 @@ st.title("📋 Plataforma de Emissão de Reports do Logbook")
 with st.expander("📌 Notas Metodológicas e Exceções Configuradas (Ler antes da emissão)", expanded=True):
     st.markdown(
         """
-        - **Report 1 (Unidades Curriculares):** Contabiliza exclusivamente registos com estado **Approved** e atribuições diretas (**Approved como DA**), desdobrando os estudantes quando registados em grupo. As colunas de espécies e respetivos somatórios de categoria são sombreadas por cor: **Verde — Espécie Pecuária** (`Swine`, `Ovine`, `Bovine`, `Goat`, `Poultry`), **Azul — Animais de Cia** (`Dog`, `Cat`, `Exotic - Bird`, `Exotic - Others`, `Exotic - Rodents`, `Rabbit`, `Fish`) e **Âmbar — Equinos** (`Equine`).
+        - **Report 1 (Unidades Curriculares):** Contabiliza registos com estado **Approved** excluindo os casos com **Origem da atribuição == `direct_attribution`**, desdobrando os estudantes quando registados em grupo. As colunas de espécies e respetivos somatórios de categoria são sombreadas por cor: **Verde — Espécie Pecuária** (`Swine`, `Ovine`, `Bovine`, `Goat`, `Poultry`), **Azul — Animais de Cia** (`Dog`, `Cat`, `Exotic - Bird`, `Exotic - Others`, `Exotic - Rodents`, `Rabbit`, `Fish`) e **Âmbar — Equinos** (`Equine`).
         - **Reports 2 e 3 (Monitores e Professores em Atraso):** Considera todos os cursos carregados (`MIMV`, `LEV`, `LCB`) onde `Estado do Log == AWAITING_APPROVAL` e o avaliador ainda não registou decisão. Usa por padrão a **data de extração do ficheiro** (`dd_mm_aaaa`) como data de referência e apresenta **Pendentes (0 dias)** vs. **Em Atraso (> 3 dias de carência)**, além do **Maior Atraso (dias)**.
         - **Reports 4 e 5 (Competências e Mínimos):** Aplicam-se as regras oficiais do catálogo a todos os anos curriculares, com as seguintes exceções definidas pela coordenação:
           1. **`2-US02` (*Echographic examination training on a phantom — Skill LAB*):** Desconsiderada da avaliação.
@@ -303,8 +303,8 @@ with tabs[0]:
             )
             st.caption(meta_uc["source_note"])
             st.markdown(
-                f"**Resumo da Extração:** `{meta_uc['logs_approved']}` logs *Approved* | "
-                f"`{meta_uc['logs_da']}` registos *Approved como DA*"
+                f"**Resumo da Extração:** `{meta_uc['logs_approved']}` logs *Approved* "
+                f"(excluídos registos com Origem da atribuição `direct_attribution`)"
             )
             col_colors_r1 = get_report_1_col_colors()
 
@@ -318,6 +318,7 @@ with tabs[0]:
                 return styles_df
 
             st.dataframe(res_uc.style.apply(_style_r1_preview, axis=None), width="stretch", hide_index=True)
+            st.caption("Nota: Casos com Origem da atribuição 'direct_attribution' não entram neste report.")
             st.caption("Report criado por Paulo H S Fernandes")
 
             safe_uc = uc_name.replace(" ", "_")[:30]
@@ -337,6 +338,7 @@ with tabs[0]:
                             f"RELATÓRIO DE ATIVIDADES CLÍNICAS POR UC — {meta_uc['curso_header']}",
                             f"UC de referência: {uc_name} | Período: {meta_uc['dt_start']} a {meta_uc['dt_end']} | Atividades: {meta_uc['activities']}",
                             meta_uc["source_note"],
+                            "Nota: Casos com Origem da atribuição 'direct_attribution' não entram neste report.",
                         )
                     },
                     col_color_map=get_report_1_col_colors(),
