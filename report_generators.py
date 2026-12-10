@@ -420,7 +420,6 @@ def build_report_1_uc(
         origem_norm = df["Origem da atribuição"].fillna("").astype(str).str.strip().str.lower()
         df = df[origem_norm != "direct_attribution"].copy()
 
-    df_base_curso = df.copy()
     df = df[(df["Data_Atividade_Dt"] >= dt_start) & (df["Data_Atividade_Dt"] <= dt_end)]
 
     if subject_filter:
@@ -436,7 +435,7 @@ def build_report_1_uc(
         df_sp = df_sp[df_sp["Especie_Item"].isin(selected_species)]
 
     if subject_filter:
-        all_students = sorted(df_base_curso[df_base_curso["Subject"].isin(subject_filter)]["Aluno"].unique())
+        all_students = sorted(df["Aluno"].unique())
     else:
         all_students = sorted(df_sp["Aluno"].unique())
 
