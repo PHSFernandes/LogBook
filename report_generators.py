@@ -15,7 +15,7 @@ from openpyxl.utils import get_column_letter
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape, portrait
 from reportlab.lib.units import mm
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER
 
@@ -180,6 +180,27 @@ def parse_dt_series(s: pd.Series) -> pd.Series:
     return pd.to_datetime(s, errors="coerce", utc=True).dt.tz_localize(None)
 
 
+def _extract_students_from_row(row) -> list[str]:
+    nome_est = str(row.get("Nome do estudante", "") or "").strip()
+    if nome_est and nome_est.lower() != "nan":
+        parts = [p.strip() for p in nome_est.split(",") if p.strip()]
+        parts = [p for p in parts if p.lower() != "student"]
+        if parts:
+            return parts
+    criado = str(row.get("Criado por", "") or "").strip()
+    perfil = str(row.get("Perfil", "") or "").strip().upper()
+    if criado and criado.lower() != "nan" and perfil == "STUDENT":
+        return [criado]
+    return []
+
+
+def _parse_species_cell(val) -> list[str]:
+    s = str(val or "").strip()
+    if not s or s.lower() == "nan":
+        return []
+    return [x.strip() for x in s.split(",") if x.strip()]
+
+
 def prepare_clinical_activities(df_raw: pd.DataFrame, curso_tag: str, source_filename: str = "") -> pd.DataFrame:
     """
     Normaliza clinical-activities:
@@ -211,32 +232,54 @@ def prepare_clinical_activities(df_raw: pd.DataFrame, curso_tag: str, source_fil
     df.loc[is_da & (~is_approved), "Status_Report"] = "Approved como DA"
 
     df["Data_Atividade_Dt"] = parse_dt_series(df["Data da Atividade"]).dt.date
-
-    def extract_students(row):
-        nome_est = str(row.get("Nome do estudante", "") or "").strip()
-        if nome_est and nome_est.lower() != "nan":
-            parts = [p.strip() for p in nome_est.split(",") if p.strip()]
-            parts = [p for p in parts if p.lower() != "student"]
-            if parts:
-                return parts
-        criado = str(row.get("Criado por", "") or "").strip()
-        perfil = str(row.get("Perfil", "") or "").strip().upper()
-        if criado and criado.lower() != "nan" and perfil == "STUDENT":
-            return [criado]
-        return []
-
-    df["Lista_Alunos"] = df.apply(extract_students, axis=1)
+    df["Lista_Alunos"] = df.apply(_extract_students_from_row, axis=1)
     df = df[df["Lista_Alunos"].map(len) > 0].copy()
     df_exp = df.explode("Lista_Alunos").rename(columns={"Lista_Alunos": "Aluno"})
-
-    def parse_species_cell(val):
-        s = str(val or "").strip()
-        if not s or s.lower() == "nan":
-            return []
-        return [x.strip() for x in s.split(",") if x.strip()]
-
-    df_exp["Lista_Especies"] = df_exp["Espécie"].apply(parse_species_cell)
+    df_exp["Lista_Especies"] = df_exp["Espécie"].apply(_parse_species_cell)
     return df_exp
+
+
+def prepare_clinical_awaiting_metadata(df_raw: pd.DataFrame, curso_tag: str, source_filename: str = "") -> pd.DataFrame:
+    """
+    Extrai metadados por 'Código do Log' a partir de clinical-activities para o sub-report
+    de casos em AWAITING_APPROVAL, preservando Subject, Atividade, Espécies, Estudantes e Código do Caso.
+    """
+    df = clean_columns(df_raw)
+    ext_dt, ext_str = extract_date_from_filename(source_filename)
+    if df.empty or "Código do Log" not in df.columns:
+        return pd.DataFrame(columns=[
+            "Curso_Tag", "Source_File", "Extraction_Date", "Extraction_Date_Str",
+            "Código do Log", "Estado_Norm", "Subject_Clean", "Atividade_Clean",
+            "Origem_Norm", "Codigo_Caso", "Estudantes_Str", "Especies_Str", "Lista_Especies"
+        ])
+
+    df["Curso_Tag"] = curso_tag
+    df["Source_File"] = source_filename
+    df["Extraction_Date"] = ext_dt
+    df["Extraction_Date_Str"] = ext_str
+    df["Estado_Norm"] = df["Estado do Log"].fillna("").astype(str).str.strip().str.upper()
+
+    if "Atualização da Aprovação" in df.columns:
+        df["_upd"] = parse_dt_series(df["Atualização da Aprovação"])
+        df = df.sort_values(["Estado_Norm", "_upd"], ascending=[True, False])
+
+    df_dedup = df.drop_duplicates(subset=["Código do Log"], keep="first").copy()
+    df_dedup["Subject_Clean"] = df_dedup["Subject"].fillna("").astype(str).str.strip() if "Subject" in df_dedup.columns else ""
+    df_dedup["Atividade_Clean"] = df_dedup["Atividade"].fillna("").astype(str).str.strip() if "Atividade" in df_dedup.columns else ""
+    df_dedup["Origem_Norm"] = df_dedup["Origem da atribuição"].fillna("").astype(str).str.strip().str.lower() if "Origem da atribuição" in df_dedup.columns else ""
+    df_dedup["Codigo_Caso"] = df_dedup["Código do Caso"].fillna("").astype(str).str.strip() if "Código do Caso" in df_dedup.columns else ""
+    df_dedup["Lista_Especies"] = df_dedup["Espécie"].apply(_parse_species_cell) if "Espécie" in df_dedup.columns else [[] for _ in range(len(df_dedup))]
+    df_dedup["Especies_Str"] = df_dedup["Lista_Especies"].apply(lambda lst: ", ".join(lst) if lst else "-")
+    df_dedup["Estudantes_Str"] = df_dedup.apply(
+        lambda r: ", ".join(_extract_students_from_row(r)) or str(r.get("Criado por", "") or "-").strip(),
+        axis=1,
+    )
+
+    return df_dedup[[
+        "Curso_Tag", "Source_File", "Extraction_Date", "Extraction_Date_Str",
+        "Código do Log", "Estado_Norm", "Subject_Clean", "Atividade_Clean",
+        "Origem_Norm", "Codigo_Caso", "Estudantes_Str", "Especies_Str", "Lista_Especies"
+    ]].copy()
 
 
 def prepare_approval_control(df_raw: pd.DataFrame, curso_tag: str, source_filename: str = "") -> pd.DataFrame:
@@ -398,7 +441,7 @@ def filter_sixth_year_cohort_subcompetences(
 
 
 # ---------------------------------------------------------------------------
-# LÓGICA DE CÁLCULO DOS 5 REPORTS
+# LÓGICA DE CÁLCULO DOS 5 REPORTS + SUB-REPORT AWAITING_APPROVAL
 # ---------------------------------------------------------------------------
 
 def build_report_1_uc(
@@ -479,6 +522,161 @@ def build_report_1_uc(
         "source_note": build_source_note(df_act_exp),
     }
     return res, meta
+
+
+def build_report_1_awaiting_subreport(
+    df_act_await_meta: pd.DataFrame,
+    df_app_all: pd.DataFrame,
+    curso_tag: str,
+    dt_start: date,
+    dt_end: date,
+    selected_species: list,
+    selected_activities: list,
+    subject_filter: list = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """
+    Sub-report do Report 1:
+    - Filtra approval-control pelo curso e por 'Solicitado para Aprovação em' entre [dt_start, dt_end]
+      (estado AWAITING_APPROVAL já normalizado em prepare_approval_control).
+    - Cruza por 'Código do Log' com os metadados de clinical-activities filtrados por
+      subject_filter, selected_activities, selected_species e excluindo 'direct_attribution'.
+    - Contabiliza 'Código do Log' únicos por Monitor e Professor e devolve resumo + lista de casos.
+    """
+    sum_cols = ["Perfil", "Avaliador", "Qtd. Casos", "Solicitação Mais Antiga"]
+    case_cols = [
+        "Perfil", "Avaliador", "Código do Log", "Código do Caso",
+        "Estudante(s)", "Subject", "Atividade", "Espécie(s)", "Solicitado em"
+    ]
+
+    if df_app_all is None or df_app_all.empty:
+        return (
+            pd.DataFrame(columns=sum_cols),
+            pd.DataFrame(columns=case_cols),
+            {"has_app_data": False, "unique_logs": 0, "source_note": ""},
+        )
+
+    app_c = df_app_all[df_app_all["Curso_Tag"] == curso_tag].copy()
+    if app_c.empty:
+        return (
+            pd.DataFrame(columns=sum_cols),
+            pd.DataFrame(columns=case_cols),
+            {"has_app_data": True, "unique_logs": 0, "source_note": build_source_note(df_app_all)},
+        )
+
+    sol_dates = app_c["Solicitado_Dt"].dt.date
+    app_win = app_c[sol_dates.notna() & (sol_dates >= dt_start) & (sol_dates <= dt_end)].copy()
+    if app_win.empty:
+        return (
+            pd.DataFrame(columns=sum_cols),
+            pd.DataFrame(columns=case_cols),
+            {"has_app_data": True, "unique_logs": 0, "source_note": build_source_note(app_c)},
+        )
+
+    meta_c = df_act_await_meta[df_act_await_meta["Curso_Tag"] == curso_tag].copy() if (df_act_await_meta is not None and not df_act_await_meta.empty) else pd.DataFrame()
+    if not meta_c.empty:
+        if "Origem_Norm" in meta_c.columns:
+            meta_c = meta_c[meta_c["Origem_Norm"] != "direct_attribution"].copy()
+        if subject_filter:
+            meta_c = meta_c[meta_c["Subject_Clean"].isin(subject_filter)].copy()
+        if selected_activities:
+            meta_c = meta_c[meta_c["Atividade_Clean"].isin(selected_activities)].copy()
+        if selected_species:
+            sp_set = set(selected_species)
+            meta_c = meta_c[meta_c["Lista_Especies"].apply(lambda lst: bool(set(lst) & sp_set))].copy()
+
+        # Se algum dos filtros do Report 1 foi especificado, restringe aos logs que satisfazem esses filtros
+        if subject_filter or selected_activities or selected_species:
+            valid_logs = set(meta_c["Código do Log"].dropna().unique())
+            app_win = app_win[app_win["Código do Log"].isin(valid_logs)].copy()
+
+    if app_win.empty:
+        return (
+            pd.DataFrame(columns=sum_cols),
+            pd.DataFrame(columns=case_cols),
+            {"has_app_data": True, "unique_logs": 0, "source_note": build_source_note(app_c)},
+        )
+
+    app_u = (
+        app_win.sort_values("Solicitado_Dt", ascending=True)
+        .drop_duplicates(subset=["Perfil_Norm", "Nome_Aprovador_Clean", "Código do Log"], keep="first")
+        .copy()
+    )
+
+    if not meta_c.empty:
+        meta_u = meta_c.drop_duplicates(subset=["Código do Log"], keep="first")
+        merged = app_u.merge(
+            meta_u[["Código do Log", "Codigo_Caso", "Estudantes_Str", "Subject_Clean", "Atividade_Clean", "Especies_Str"]],
+            on="Código do Log",
+            how="left",
+        )
+    else:
+        merged = app_u.copy()
+        merged["Codigo_Caso"] = ""
+        merged["Estudantes_Str"] = "-"
+        merged["Subject_Clean"] = "-"
+        merged["Atividade_Clean"] = "-"
+        merged["Especies_Str"] = "-"
+
+    merged["Codigo_Caso"] = merged["Codigo_Caso"].fillna("").astype(str)
+    merged["Estudantes_Str"] = merged["Estudantes_Str"].fillna("-").astype(str)
+    merged["Subject_Clean"] = merged["Subject_Clean"].fillna("-").astype(str)
+    merged["Atividade_Clean"] = merged["Atividade_Clean"].fillna("-").astype(str)
+    merged["Especies_Str"] = merged["Especies_Str"].fillna("-").astype(str)
+    merged["Solicitado_Fmt"] = merged["Solicitado_Dt"].apply(
+        lambda x: x.strftime("%d/%m/%Y %H:%M") if pd.notna(x) else "-"
+    )
+
+    perfil_order = {"MONITOR": 0, "TEACHER": 1}
+    merged["_p_ord"] = merged["Perfil_Norm"].map(perfil_order).fillna(9)
+
+    agg = merged.groupby(["Perfil_Norm", "Nome_Aprovador_Clean"], as_index=False).agg(
+        Qtd_Casos=("Código do Log", "nunique"),
+        Solicitacao_Mais_Antiga=("Solicitado_Dt", "min"),
+        _p_ord=("_p_ord", "first"),
+    )
+    agg["Solicitação Mais Antiga"] = agg["Solicitacao_Mais_Antiga"].apply(
+        lambda x: x.strftime("%d/%m/%Y %H:%M") if pd.notna(x) else "-"
+    )
+    agg = agg.sort_values(["_p_ord", "Qtd_Casos", "Nome_Aprovador_Clean"], ascending=[True, False, True]).reset_index(drop=True)
+
+    df_summary = pd.DataFrame({
+        "Perfil": agg["Perfil_Norm"],
+        "Avaliador": agg["Nome_Aprovador_Clean"],
+        "Qtd. Casos": agg["Qtd_Casos"].astype(int),
+        "Solicitação Mais Antiga": agg["Solicitação Mais Antiga"],
+    })
+    total_unique_logs = int(merged["Código do Log"].nunique())
+    total_row = pd.DataFrame([{
+        "Perfil": "TOTAL GERAL",
+        "Avaliador": f"{total_unique_logs} caso(s) / log(s) único(s)",
+        "Qtd. Casos": int(df_summary["Qtd. Casos"].sum()),
+        "Solicitação Mais Antiga": df_summary["Solicitação Mais Antiga"].min() if not df_summary.empty else "-",
+    }])
+    df_summary = pd.concat([df_summary, total_row], ignore_index=True)
+
+    df_cases = merged.sort_values(["_p_ord", "Nome_Aprovador_Clean", "Solicitado_Dt"], ascending=[True, True, True])[[
+        "Perfil_Norm", "Nome_Aprovador_Clean", "Código do Log", "Codigo_Caso",
+        "Estudantes_Str", "Subject_Clean", "Atividade_Clean", "Especies_Str", "Solicitado_Fmt"
+    ]].rename(columns={
+        "Perfil_Norm": "Perfil",
+        "Nome_Aprovador_Clean": "Avaliador",
+        "Codigo_Caso": "Código do Caso",
+        "Estudantes_Str": "Estudante(s)",
+        "Subject_Clean": "Subject",
+        "Atividade_Clean": "Atividade",
+        "Especies_Str": "Espécie(s)",
+        "Solicitado_Fmt": "Solicitado em",
+    }).reset_index(drop=True)
+
+    src_parts = [build_source_note(app_c)]
+    if df_act_await_meta is not None and not df_act_await_meta.empty:
+        src_parts.append(build_source_note(df_act_await_meta))
+
+    return df_summary, df_cases, {
+        "has_app_data": True,
+        "unique_logs": total_unique_logs,
+        "source_note": " | ".join([p for p in src_parts if p]),
+    }
 
 
 def build_report_2_3_delays(
@@ -803,6 +1001,10 @@ def _get_pdf_styles():
         textColor=colors.HexColor("#1B365D"), spaceAfter=2
     ))
     styles.add(ParagraphStyle(
+        name="SectionHeader", fontName="Helvetica-Bold", fontSize=10.5,
+        textColor=colors.HexColor("#1B365D"), spaceBefore=10, spaceAfter=3
+    ))
+    styles.add(ParagraphStyle(
         name="InstSub", fontName="Helvetica", fontSize=8.5,
         textColor=colors.HexColor("#475569"), spaceAfter=2
     ))
@@ -843,7 +1045,14 @@ def _add_page_number(canvas, doc):
     canvas.restoreState()
 
 
-def generate_pdf_report_1(df: pd.DataFrame, meta: dict, curso: str) -> bytes:
+def generate_pdf_report_1(
+    df: pd.DataFrame,
+    meta: dict,
+    curso: str,
+    awaiting_summary_df: pd.DataFrame | None = None,
+    awaiting_cases_df: pd.DataFrame | None = None,
+    awaiting_meta: dict | None = None,
+) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf, pagesize=landscape(A4),
@@ -910,6 +1119,75 @@ def generate_pdf_report_1(df: pd.DataFrame, meta: dict, curso: str) -> bytes:
         "Nota: Contabilizados apenas registos com estado 'Approved' e excluídos os casos com Origem da atribuição 'direct_attribution'.",
         styles["FootNote"]
     ))
+
+    if awaiting_summary_df is not None and not awaiting_summary_df.empty:
+        story.append(Spacer(1, 4 * mm))
+        story.append(Paragraph(
+            f"SUB-REPORT — CASOS EM AWAITING_APPROVAL POR MONITOR / PROFESSOR "
+            f"(Solicitado entre {meta['dt_start']} e {meta['dt_end']})",
+            styles["SectionHeader"]
+        ))
+        if awaiting_meta and awaiting_meta.get("source_note"):
+            story.append(Paragraph(awaiting_meta["source_note"], styles["InstSub"]))
+
+        sum_cols = list(awaiting_summary_df.columns)
+        sum_data = [[Paragraph(c, styles["HdrTxt"]) for c in sum_cols]]
+        for _, r in awaiting_summary_df.iterrows():
+            is_tot = str(r["Perfil"]) == "TOTAL GERAL"
+            st_u = styles["CellBold"] if is_tot else styles["CellTxt"]
+            sum_data.append([
+                Paragraph(str(r[sum_cols[0]]), st_u),
+                Paragraph(str(r[sum_cols[1]]), st_u),
+                str(r[sum_cols[2]]),
+                str(r[sum_cols[3]]),
+            ])
+        t_sum = Table(sum_data, colWidths=[avail_w * 0.16, avail_w * 0.44, avail_w * 0.16, avail_w * 0.24], repeatRows=1)
+        t_sum.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B365D")),
+            ("ALIGN", (2, 1), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("FONTSIZE", (2, 1), (-1, -1), 7.5),
+            ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#D9E2EC")),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        story.append(t_sum)
+
+        if awaiting_cases_df is not None and not awaiting_cases_df.empty:
+            story.append(Spacer(1, 3 * mm))
+            c_cols = list(awaiting_cases_df.columns)
+            c_data = [[Paragraph(c, styles["HdrTxt"]) for c in c_cols]]
+            for _, r in awaiting_cases_df.iterrows():
+                c_data.append([
+                    Paragraph(str(r["Perfil"]), styles["CellBold"]),
+                    Paragraph(str(r["Avaliador"]), styles["CellTxt"]),
+                    Paragraph(str(r["Código do Log"]), styles["CellTxt"]),
+                    Paragraph(str(r["Código do Caso"]), styles["CellTxt"]),
+                    Paragraph(str(r["Estudante(s)"]), styles["CellTxt"]),
+                    Paragraph(str(r["Subject"]), styles["CellTxt"]),
+                    Paragraph(str(r["Atividade"]), styles["CellTxt"]),
+                    Paragraph(str(r["Espécie(s)"]), styles["CellTxt"]),
+                    str(r["Solicitado em"]),
+                ])
+            c_widths = [
+                avail_w * 0.08, avail_w * 0.17, avail_w * 0.10, avail_w * 0.09,
+                avail_w * 0.17, avail_w * 0.12, avail_w * 0.08, avail_w * 0.09, avail_w * 0.10
+            ]
+            t_cases = Table(c_data, colWidths=c_widths, repeatRows=1)
+            t_cases.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B365D")),
+                ("ALIGN", (-1, 1), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 2.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+            ]))
+            story.append(t_cases)
+
     doc.build(story, onFirstPage=_add_page_number, onLaterPages=_add_page_number)
     return buf.getvalue()
 
