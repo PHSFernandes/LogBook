@@ -25,11 +25,13 @@ from report_generators import (
     extract_date_from_filename,
     build_source_note,
     prepare_clinical_activities,
+    prepare_clinical_awaiting_metadata,
     prepare_approval_control,
     prepare_subcompetences,
     merge_lcb_to_mimv_subcompetences,
     filter_sixth_year_cohort_subcompetences,
     build_report_1_uc,
+    build_report_1_awaiting_subreport,
     build_report_2_3_delays,
     evaluate_student_competences,
     build_report_5_managerial,
@@ -41,8 +43,8 @@ from report_generators import (
 )
 
 st.set_page_config(
-    page_title="Report Logbook — Egas Moniz",
-    page_icon="📋",
+    page_title="Report Logbook - Egas Moniz",
+    page_icon="",
     layout="wide",
 )
 
@@ -118,9 +120,10 @@ def detect_course_from_filename(filename: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# SIDEBAR — CARREGAMENTO DE FICHEIROS CSV POR CURSO
+# SIDEBAR CARREGAMENTO DE FICHEIROS CSV POR CURSO
 # ---------------------------------------------------------------------------
-st.sidebar.title("📂 Base de Dados (CSVs)")
+
+st.sidebar.title("Base de Dados (CSVs)")
 st.sidebar.caption(
     "Carregue os ficheiros CSV exportados da plataforma (com data `dd_mm_aaaa` no nome). "
     "Se o nome contiver **MIMV**, **LEV** ou **LCB**, o curso será identificado automaticamente."
@@ -139,7 +142,7 @@ def parse_uploaded_csv_cached(file_bytes: bytes, fname: str, course_choice: str)
     header_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig", nrows=0)
     cols_clean = [str(c).replace("\ufeff", "").strip().strip('"') for c in header_df.columns]
 
-    if "Perfil do Aprovador" in cols_clean:
+    if "Perfil do Aprovador" in cols_clean or "Sub-aprovador (Monitor)" in cols_clean:
         raw_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig")
         return "app", "Approval Control", prepare_approval_control(raw_df, course_choice, source_filename=fname)
     elif "ID Case Instance" in cols_clean or "Data da Atividade" in cols_clean:
@@ -158,7 +161,18 @@ def parse_uploaded_csv_cached(file_bytes: bytes, fname: str, course_choice: str)
         return "unknown", "Desconhecido", pd.DataFrame()
 
 
+@st.cache_data(show_spinner="A indexar casos AWAITING_APPROVAL...")
+def parse_uploaded_csv_awaiting_cached(file_bytes: bytes, fname: str, course_choice: str) -> pd.DataFrame:
+    header_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig", nrows=0)
+    cols_clean = [str(c).replace("\ufeff", "").strip().strip('"') for c in header_df.columns]
+    if "ID Case Instance" in cols_clean or "Data da Atividade" in cols_clean:
+        raw_df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig")
+        return prepare_clinical_awaiting_metadata(raw_df, course_choice, source_filename=fname)
+    return pd.DataFrame()
+
+
 act_list = []
+act_await_list = []
 app_list = []
 sub_list = []
 file_summary = []
@@ -187,6 +201,9 @@ if uploaded_files:
                 file_summary.append((fname, course_choice, label_tipo, len(norm_df), ext_str))
             elif kind == "act":
                 act_list.append(norm_df)
+                aw_meta_df = parse_uploaded_csv_awaiting_cached(up.getvalue(), fname, course_choice)
+                if not aw_meta_df.empty:
+                    act_await_list.append(aw_meta_df)
                 file_summary.append((fname, course_choice, label_tipo, len(norm_df), ext_str))
             elif kind == "sub":
                 sub_list.append(norm_df)
@@ -197,6 +214,7 @@ if uploaded_files:
             st.sidebar.error(f"Erro ao ler {fname}: {e}")
 
 df_act_all = pd.concat(act_list, ignore_index=True) if act_list else pd.DataFrame()
+df_act_await_all = pd.concat(act_await_list, ignore_index=True) if act_await_list else pd.DataFrame()
 df_app_all = pd.concat(app_list, ignore_index=True) if app_list else pd.DataFrame()
 df_sub_all = pd.concat(sub_list, ignore_index=True) if sub_list else pd.DataFrame()
 
@@ -205,54 +223,57 @@ if file_summary:
     st.sidebar.subheader("Ficheiros Ativos")
     for fn, crs, tipo, cnt, d_str in file_summary:
         dt_tag = f" | Extraído: `{d_str}`" if d_str else ""
-        st.sidebar.markdown(f"- **{crs}** | {tipo} (`{cnt}` reg.){dt_tag}")
+        st.sidebar.markdown(f"- **{crs}** | {tipo} ({cnt} reg.){dt_tag}")
+
 
 # ---------------------------------------------------------------------------
 # PÁGINA PRINCIPAL E AVISOS METODOLÓGICOS
 # ---------------------------------------------------------------------------
-st.title("📋 Plataforma de Emissão de Reports do Logbook")
 
-with st.expander("📌 Notas Metodológicas e Exceções Configuradas (Ler antes da emissão)", expanded=True):
+st.title("Plataforma de Emissão de Reports do Logbook")
+
+with st.expander("Notas Metodológicas e Exceções Configuradas (Ler antes da emissão)", expanded=True):
     st.markdown(
         """
-        - **Report 1 (Unidades Curriculares):** Contabiliza registos com estado **Approved** excluindo os casos com **Origem da atribuição == `direct_attribution`**, desdobrando os estudantes quando registados em grupo. As colunas de espécies e respetivos somatórios de categoria são sombreadas por cor: **Verde — Espécie Pecuária** (`Swine`, `Ovine`, `Bovine`, `Goat`, `Poultry`), **Azul — Animais de Cia** (`Dog`, `Cat`, `Exotic - Bird`, `Exotic - Others`, `Exotic - Rodents`, `Rabbit`, `Fish`) e **Âmbar — Equinos** (`Equine`).
-        - **Reports 2 e 3 (Monitores e Professores em Atraso):** Considera todos os cursos carregados (`MIMV`, `LEV`, `LCB`) onde `Estado do Log == AWAITING_APPROVAL` e o avaliador ainda não registou decisão. Usa por padrão a **data de extração do ficheiro** (`dd_mm_aaaa`) como data de referência e apresenta **Pendentes (0 dias)** vs. **Em Atraso (> 3 dias de carência)**, além do **Maior Atraso (dias)**.
-        - **Reports 4 e 5 (Competências e Mínimos):** Aplicam-se as regras oficiais do catálogo a todos os anos curriculares, com as seguintes exceções definidas pela coordenação:
-          1. **`2-US02` (*Echographic examination training on a phantom — Skill LAB*):** Desconsiderada da avaliação.
-          2. **`3-Su12` a `3-Su17` (*Suturas / QE*):** Desconsideradas até definição específica de registo.
-          3. **`3-Su01` (*Preparing and sterilizing surgical instruments and equipment*):** Mantida sem mínimo definido até segunda ordem (não gera pendência).
-          4. **Registos curriculares (`UC01`–`UC63`) e dissecções (`3-Diss1`–`3-Diss7`):** Não entram na matriz de subcompetências clínicas.
-          5. **Transição LCB → MIMV:** Para alunos que passam de **LCB** para **MIMV** (presentes no MIMV a partir do 4.º ano), as competências adquiridas até o 3.º ano de **LCB** somam-se às competências no **MIMV**.
-          6. **Coorte 6.º Ano (apenas MIMV — 5.º ano no ano letivo anterior):** Identifica estudantes com `5th Year Logbook` ou `5th Year Specialization Logbook` no ano letivo anterior (`01/09/2025` a `31/07/2026`) e contabiliza o acumulado até `31/07/2026` + 7 dias (`07/08/2026`), incluindo `direct_attribution`.
+**Report 1 (Unidades Curriculares):** Contabiliza registos com estado **Approved** excluindo os casos com **Origem da atribuição == `direct_attribution`**, desdobrando os estudantes quando registados em grupo. Inclui também o **sub-report de casos em `AWAITING_APPROVAL` por Monitor e Professor** com base em **Solicitado para Aprovação em** no intervalo selecionado e contagem de `Código do Log` únicos. As colunas de espécies e respetivos somatórios de categoria são sombreadas por cor: **Verde — Espécie Pecuária** (`Swine`, `Ovine`, `Bovine`, `Goat`, `Poultry`), **Azul — Animais de Cia** (`Dog`, `Cat`, `Exotic - Bird`, `Exotic - Others`, `Exotic - Rodents`, `Rabbit`, `Fish`) e **Âmbar — Equinos** (`Equine`).
+
+**Reports 2 e 3 (Monitores e Professores em Atraso):** Considera todos os cursos carregados (`MIMV`, `LEV`, `LCB`) onde `Estado do Log == AWAITING_APPROVAL` e o avaliador ainda não registou decisão. Usa por padrão a **data de extração do ficheiro** (`dd_mm_aaaa`) como data de referência e apresenta **Pendentes (0 dias)** vs. **Em Atraso (> 3 dias de carência)**, além do **Maior Atraso (dias)**.
+
+**Reports 4 e 5 (Competências e Mínimos):** Aplicam-se as regras oficiais do catálogo a todos os anos curriculares, com as seguintes exceções definidas pela coordenação:
+1. **`2-US02` (*Echographic examination training on a phantom - Skill LAB*):** Desconsiderada da avaliação.
+2. **`3-Su12` a `3-Su17` (*Suturas / QE*):** Desconsideradas até definição específica de registo.
+3. **`3-Su01` (*Preparing and sterilizing surgical instruments and equipment*):** Mantida sem mínimo definido até segunda ordem (não gera pendência).
+4. **Registos curriculares (`UC01`-`UC63`) e dissecções (`3-Diss1`-`3-Diss7`):** Não entram na matriz de subcompetências clínicas.
+5. **Transição LCB → MIMV:** Para alunos que passam de **LCB** para **MIMV** (presentes no MIMV a partir do 4.º ano), as competências adquiridas até o 3.º ano de **LCB** somam-se às competências no **MIMV**.
+6. **Coorte 6.º Ano (apenas MIMV - 5.º ano no ano letivo anterior):** Identifica estudantes com `5th Year Logbook` ou `5th Year Specialization Logbook` no ano letivo anterior (`01/09/2025` a `31/07/2026`) e contabiliza o acumulado até `31/07/2026` + 7 dias (`07/08/2026`), incluindo `direct_attribution`.
         """
     )
 
 tabs = st.tabs([
-    "1️⃣ Report por UC",
-    "2️⃣ Monitores em Atraso",
-    "3️⃣ Professores em Atraso",
-    "4️⃣ Competências por Aluno",
-    "5️⃣ Gerencial (Abaixo do Mínimo)",
-    "⚙️ Parâmetros (UCs & Mínimos)",
+    "1. Report por UC",
+    "2. Monitores em Atraso",
+    "3. Professores em Atraso",
+    "4. Competências por Aluno",
+    "5. Gerencial (Abaixo do Mínimo)",
+    "6. Parâmetros (UCs & Mínimos)",
 ])
+
 
 # ===========================================================================
 # TAB 1: REPORT PARA UNIDADES CURRICULARES
 # ===========================================================================
 with tabs[0]:
-    st.subheader("1️⃣ Report por Unidade Curricular (Período, Espécies e Atividades)")
+    st.subheader("1. Report por Unidade Curricular (Período, Espécies e Atividades)")
     if df_act_all.empty:
         st.info("Carregue pelo menos um ficheiro **clinical-activities** na barra lateral para gerar este report.")
     else:
         uc_df = load_uc_config()
         cursos_disp = sorted(df_act_all["Curso_Tag"].unique().tolist())
         curso_r1 = st.selectbox("Curso", cursos_disp, key="r1_curso")
-
         df_act_curso = df_act_all[df_act_all["Curso_Tag"] == curso_r1].copy()
         uc_curso = uc_df[uc_df["Curso"] == curso_r1].reset_index(drop=True)
 
         use_preset = st.checkbox("Selecionar configuração a partir da Tabela de UCs", value=not uc_curso.empty)
-
         all_activities_avail = sorted(df_act_curso["Atividade"].dropna().unique().tolist())
         all_subjects_avail = sorted(df_act_curso["Subject"].dropna().unique().tolist())
 
@@ -301,11 +322,86 @@ with tabs[0]:
                 selected_activities=sel_activities,
                 subject_filter=sel_subjects,
             )
+
+            df_aw_sum, df_aw_cases, aw_meta = build_report_1_awaiting_subreport(
+                df_act_await_meta=df_act_await_all,
+                df_app_all=df_app_all,
+                curso_tag=curso_r1,
+                dt_start=dt_ini,
+                dt_end=dt_fim,
+                selected_species=sel_species,
+                selected_activities=sel_activities,
+                subject_filter=sel_subjects,
+            )
+
+            safe_uc = uc_name.replace(" ", "_")[:30]
+            pdf_bytes = None
+            if want_pdf_1:
+                pdf_bytes = generate_pdf_report_1(
+                    res_uc,
+                    meta_uc,
+                    curso_r1,
+                    awaiting_summary_df=df_aw_sum if not df_aw_sum.empty else None,
+                    awaiting_cases_df=df_aw_cases if not df_aw_cases.empty else None,
+                    awaiting_meta=aw_meta,
+                )
+
+            xlsx_bytes = None
+            if want_xlsx_1:
+                sheets_r1 = {
+                    "Report UC": (
+                        res_uc,
+                        f"RELATÓRIO DE ATIVIDADES CLÍNICAS POR UC — {meta_uc['curso_header']}",
+                        f"UC de referência: {uc_name} | Período: {meta_uc['dt_start']} a {meta_uc['dt_end']} | Atividades: {meta_uc['activities']}",
+                        meta_uc["source_note"],
+                        "Nota: Casos com Origem da atribuição 'direct_attribution' não entram neste report.",
+                    )
+                }
+                if not df_aw_sum.empty:
+                    sheets_r1["AWAITING Resumo"] = (
+                        df_aw_sum,
+                        f"SUB-REPORT AWAITING_APPROVAL (RESUMO) — {meta_uc['curso_header']}",
+                        f"Solicitado para Aprovação em: {meta_uc['dt_start']} a {meta_uc['dt_end']} | Atividades: {meta_uc['activities']}",
+                        aw_meta.get("source_note", meta_uc["source_note"]),
+                    )
+                if not df_aw_cases.empty:
+                    sheets_r1["AWAITING Casos"] = (
+                        df_aw_cases,
+                        f"SUB-REPORT AWAITING_APPROVAL (CASOS) — {meta_uc['curso_header']}",
+                        f"Solicitado para Aprovação em: {meta_uc['dt_start']} a {meta_uc['dt_end']} | Atividades: {meta_uc['activities']}",
+                        aw_meta.get("source_note", meta_uc["source_note"]),
+                    )
+                xlsx_bytes = to_excel_bytes(
+                    sheets_r1,
+                    col_color_map=get_report_1_col_colors(),
+                )
+
+            st.session_state["r1_result"] = {
+                "res_uc": res_uc,
+                "meta_uc": meta_uc,
+                "df_aw_sum": df_aw_sum,
+                "df_aw_cases": df_aw_cases,
+                "aw_meta": aw_meta,
+                "safe_uc": safe_uc,
+                "curso_r1": curso_r1,
+                "pdf_bytes": pdf_bytes,
+                "xlsx_bytes": xlsx_bytes,
+            }
+
+        if "r1_result" in st.session_state and st.session_state["r1_result"]:
+            r1_res = st.session_state["r1_result"]
+            res_uc = r1_res["res_uc"]
+            meta_uc = r1_res["meta_uc"]
+            df_aw_sum = r1_res["df_aw_sum"]
+            df_aw_cases = r1_res["df_aw_cases"]
+            aw_meta = r1_res["aw_meta"]
+
             st.caption(meta_uc["source_note"])
             st.markdown(
                 f"**Resumo da Extração:** `{meta_uc['logs_approved']}` logs *Approved* "
                 f"(excluídos registos com Origem da atribuição `direct_attribution`)"
             )
+
             col_colors_r1 = get_report_1_col_colors()
 
             def _style_r1_preview(df_in):
@@ -319,42 +415,50 @@ with tabs[0]:
 
             st.dataframe(res_uc.style.apply(_style_r1_preview, axis=None), width="stretch", hide_index=True)
             st.caption("Nota: Casos com Origem da atribuição 'direct_attribution' não entram neste report.")
+
+            st.markdown("---")
+            st.markdown("### Sub-report: Casos em `AWAITING_APPROVAL` por Monitor e Professor")
+            st.caption(
+                f"Critério: `Estado do Log == AWAITING_APPROVAL`, **Solicitado para Aprovação em** entre "
+                f"`{meta_uc['dt_start']}` e `{meta_uc['dt_end']}`, contagem por `Código do Log` único e filtros ativos do Report 1."
+            )
+            if not aw_meta.get("has_app_data", False):
+                st.info("Carregue um ficheiro **approval-control** na barra lateral para listar os casos em `AWAITING_APPROVAL` por monitor e professor.")
+            elif df_aw_sum.empty:
+                st.info("Nenhum caso em `AWAITING_APPROVAL` encontrado para o intervalo de solicitação e filtros selecionados.")
+            else:
+                if aw_meta.get("source_note"):
+                    st.caption(aw_meta["source_note"])
+                st.markdown("**Quantidade de casos (`Código do Log` únicos) por Monitor / Professor:**")
+                st.dataframe(df_aw_sum, width="stretch", hide_index=True)
+                st.markdown("**Lista de casos em `AWAITING_APPROVAL`:**")
+                st.dataframe(df_aw_cases, width="stretch", hide_index=True)
+
             st.caption("Report criado por Paulo H S Fernandes")
 
-            safe_uc = uc_name.replace(" ", "_")[:30]
-            if want_pdf_1:
-                pdf_bytes = generate_pdf_report_1(res_uc, meta_uc, curso_r1)
+            if r1_res.get("pdf_bytes"):
                 st.download_button(
-                    "⬇️ Baixar PDF — Report UC",
-                    data=pdf_bytes,
-                    file_name=f"Report_UC_{curso_r1}_{safe_uc}.pdf",
+                    "Baixar PDF - Report UC",
+                    data=r1_res["pdf_bytes"],
+                    file_name=f"Report_UC_{r1_res['curso_r1']}_{r1_res['safe_uc']}.pdf",
                     mime="application/pdf",
+                    key="dl_r1_pdf",
                 )
-            if want_xlsx_1:
-                xlsx_bytes = to_excel_bytes(
-                    {
-                        "Report UC": (
-                            res_uc,
-                            f"RELATÓRIO DE ATIVIDADES CLÍNICAS POR UC — {meta_uc['curso_header']}",
-                            f"UC de referência: {uc_name} | Período: {meta_uc['dt_start']} a {meta_uc['dt_end']} | Atividades: {meta_uc['activities']}",
-                            meta_uc["source_note"],
-                            "Nota: Casos com Origem da atribuição 'direct_attribution' não entram neste report.",
-                        )
-                    },
-                    col_color_map=get_report_1_col_colors(),
-                )
+            if r1_res.get("xlsx_bytes"):
                 st.download_button(
-                    "⬇️ Baixar Excel (.xlsx) — Report UC",
-                    data=xlsx_bytes,
-                    file_name=f"Report_UC_{curso_r1}_{safe_uc}.xlsx",
+                    "Baixar Excel (.xlsx) - Report UC",
+                    data=r1_res["xlsx_bytes"],
+                    file_name=f"Report_UC_{r1_res['curso_r1']}_{r1_res['safe_uc']}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    key="dl_r1_xlsx",
                 )
+
 
 # ===========================================================================
 # TAB 2: MONITORES DO HVUEM EM ATRASO
 # ===========================================================================
 with tabs[1]:
-    st.subheader("2️⃣ Report de Monitores do HVUEM em Atraso (Todos os Cursos)")
+    st.subheader("2. Report de Monitores do HVUEM em Atraso (Todos os Cursos)")
     if df_app_all.empty:
         st.info("Carregue pelo menos um ficheiro **approval-control** na barra lateral.")
     else:
@@ -392,7 +496,7 @@ with tabs[1]:
                     source_note=src_note_2,
                 )
                 st.download_button(
-                    "⬇️ Baixar PDF — Monitores em Atraso",
+                    "Baixar PDF - Monitores em Atraso",
                     data=pdf_b2,
                     file_name=f"Report_Monitores_Atraso_{ref_dt_2.strftime('%d-%m-%Y')}.pdf",
                     mime="application/pdf",
@@ -407,17 +511,18 @@ with tabs[1]:
                     )
                 })
                 st.download_button(
-                    "⬇️ Baixar Excel (.xlsx) — Monitores em Atraso",
+                    "Baixar Excel (.xlsx) - Monitores em Atraso",
                     data=xlsx_b2,
                     file_name=f"Report_Monitores_Atraso_{ref_dt_2.strftime('%d-%m-%Y')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 )
 
+
 # ===========================================================================
 # TAB 3: PROFESSORES EM ATRASO
 # ===========================================================================
 with tabs[2]:
-    st.subheader("3️⃣ Report de Professores em Atraso (Todos os Cursos — Com e Sem Monitor Somados)")
+    st.subheader("3. Report de Professores em Atraso (Todos os Cursos - Com e Sem Monitor Somados)")
     if df_app_all.empty:
         st.info("Carregue pelo menos um ficheiro **approval-control** na barra lateral.")
     else:
@@ -455,7 +560,7 @@ with tabs[2]:
                     source_note=src_note_3,
                 )
                 st.download_button(
-                    "⬇️ Baixar PDF — Professores em Atraso",
+                    "Baixar PDF - Professores em Atraso",
                     data=pdf_b3,
                     file_name=f"Report_Professores_Atraso_{ref_dt_3.strftime('%d-%m-%Y')}.pdf",
                     mime="application/pdf",
@@ -470,22 +575,24 @@ with tabs[2]:
                     )
                 })
                 st.download_button(
-                    "⬇️ Baixar Excel (.xlsx) — Professores em Atraso",
+                    "Baixar Excel (.xlsx) - Professores em Atraso",
                     data=xlsx_b3,
                     file_name=f"Report_Professores_Atraso_{ref_dt_3.strftime('%d-%m-%Y')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 )
 
+
 # ===========================================================================
 # TAB 4: COMPETÊNCIAS ADQUIRIDAS POR ALUNO
 # ===========================================================================
 with tabs[3]:
-    st.subheader("4️⃣ Número de Competências Adquiridas por Aluno (Curso / Ano)")
+    st.subheader("4. Número de Competências Adquiridas por Aluno (Curso / Ano)")
     if df_sub_all.empty:
         st.info("Carregue pelo menos um ficheiro **sub-competences-student-subject** na barra lateral.")
     else:
         rules_df = load_rules_config()
         cursos_4 = sorted(df_sub_all["Curso_Tag"].unique().tolist())
+
         c1, c2, c3 = st.columns(3)
         curso_4 = c1.selectbox("Curso", cursos_4, key="r4_curso")
 
@@ -510,19 +617,18 @@ with tabs[3]:
 
         opcoes_criterio_4 = ["Ano / Subject (padrão)"]
         if curso_4 == "MIMV":
-            opcoes_criterio_4.append("6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)")
-
+            opcoes_criterio_4.append("6.º Ano (5.º ano no ano letivo anterior - corte +7 dias)")
         criterio_4 = c2.radio(
             "Critério de seleção / recorte",
             options=opcoes_criterio_4,
             key=f"r4_criterio_{curso_4}",
         )
+
         origens_4 = sorted(df_sub_c4["Origem_Clean"].unique().tolist())
         sel_orig_4 = c3.multiselect("Origem da atribuição", origens_4, default=origens_4, key="r4_orig")
 
         sel_subj_4 = []
         extra_sub_4 = ""
-
         if curso_4 == "MIMV" and criterio_4.startswith("6.º Ano"):
             d_c4_1, d_c4_2, d_c4_3 = st.columns(3)
             dt_c4_ini = d_c4_1.date_input("Início 5.º ano (ano letivo anterior)", value=date(2025, 9, 1), format="DD-MM-YYYY", key="r4_c6_ini")
@@ -552,7 +658,7 @@ with tabs[3]:
                 if s and s.lower() != "nan"
             ]
             sel_subj_4 = st.multiselect(
-                "Ano / Subject (opcional — vazio = acumulado geral)",
+                "Ano / Subject (opcional - vazio = acumulado geral)",
                 subjects_4,
                 default=[],
                 key="r4_subj",
@@ -571,7 +677,8 @@ with tabs[3]:
                     df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
                 else:
                     df_sub_s4 = df_sub_c4[
-                        (df_sub_c4["Subject_Clean"].isin(sel_subj_4 + [""])) & (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
+                        (df_sub_c4["Subject_Clean"].isin(sel_subj_4 + [""])) &
+                        (df_sub_c4["Origem_Clean"].isin(sel_orig_4))
                     ]
             else:
                 students_4 = sorted([
@@ -580,8 +687,8 @@ with tabs[3]:
                 ])
                 df_sub_s4 = df_sub_c4[df_sub_c4["Origem_Clean"].isin(sel_orig_4)]
 
-            if curso_4 == "MIMV" and somar_lcb_4 and qtd_transf_4 > 0:
-                extra_sub_4 = "Inclui competências até o 3.º ano de LCB para alunos no MIMV (4.º ano em diante)"
+        if curso_4 == "MIMV" and somar_lcb_4 and qtd_transf_4 > 0 and not extra_sub_4:
+            extra_sub_4 = "Inclui competências até o 3.º ano de LCB para alunos no MIMV (4.º ano em diante)"
 
         src_note_4 = build_source_note(df_sub_c4)
         subj_tag_4 = "_".join(sel_subj_4).replace(" ", "_") if sel_subj_4 else "Acumulado"
@@ -605,7 +712,7 @@ with tabs[3]:
 
         ce1, ce2 = st.columns(2)
         want_pdf_4 = ce1.checkbox("Exportar PDF (ZIP se múltiplos alunos)", value=True, key="r4_pdf")
-        want_xlsx_4 = ce2.checkbox("Exportar Excel (.xlsx — 1 aba por aluno)", value=False, key="r4_xlsx")
+        want_xlsx_4 = ce2.checkbox("Exportar Excel (.xlsx - 1 aba por aluno)", value=False, key="r4_xlsx")
 
         if st.button("Gerar Report 4 (Por Aluno)", type="primary"):
             if not target_students_4:
@@ -613,85 +720,83 @@ with tabs[3]:
             else:
                 with st.spinner(f"A calcular competências de {len(target_students_4)} estudante(s)..."):
                     eval_dict = evaluate_student_competences(df_sub_s4, target_students_4, rules_df)
-
-                r4_payload = {
-                    "eval_dict": eval_dict,
-                    "target_students": list(target_students_4),
-                    "inherited_students": set(inherited_students_4),
-                    "curso": curso_4,
-                    "sel_subj": list(sel_subj_4),
-                    "subj_tag": subj_tag_4,
-                    "subj_disp": subj_disp_4,
-                    "extra_sub": extra_sub_4,
-                    "only_below": only_below_4,
-                    "modo": modo_4,
-                    "src_note": src_note_4,
-                    "pdf_bytes": None,
-                    "pdf_filename": None,
-                    "pdf_label": None,
-                    "pdf_mime": None,
-                    "xlsx_bytes": None,
-                    "xlsx_filename": None,
-                }
-
-                if want_pdf_4:
-                    if len(target_students_4) == 1:
-                        st_single = target_students_4[0]
-                        r4_payload["pdf_bytes"] = generate_pdf_report_4_student(
-                            st_single, eval_dict[st_single], curso_4, sel_subj_4, only_below_4,
-                            source_note=src_note_4, extra_subtitle=extra_sub_4,
-                            inherited_from_lcb=(st_single in inherited_students_4),
-                        )
-                        r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{st_single.replace(' ', '_')}.pdf"
-                        r4_payload["pdf_label"] = f"⬇️ Baixar PDF — {st_single}"
-                        r4_payload["pdf_mime"] = "application/pdf"
-                    else:
-                        zip_buf = io.BytesIO()
-                        prog_bar = st.progress(0, text=f"A gerar PDFs individuais (0/{len(target_students_4)})...")
-                        total_st = len(target_students_4)
-                        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-                            for idx_st, st_name in enumerate(target_students_4, 1):
-                                pdf_st = generate_pdf_report_4_student(
-                                    st_name, eval_dict[st_name], curso_4, sel_subj_4, only_below_4,
-                                    source_note=src_note_4, extra_subtitle=extra_sub_4,
-                                    inherited_from_lcb=(st_name in inherited_students_4),
-                                )
-                                safe_st = st_name.replace(" ", "_").replace("/", "-")
-                                zf.writestr(f"{curso_4}_{subj_tag_4}_{safe_st}.pdf", pdf_st)
-                                if idx_st % 5 == 0 or idx_st == total_st:
-                                    prog_bar.progress(
-                                        idx_st / total_st,
-                                        text=f"A gerar PDFs individuais ({idx_st}/{total_st})..."
-                                    )
-                        prog_bar.empty()
-                        r4_payload["pdf_bytes"] = zip_buf.getvalue()
-                        r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{subj_tag_4}.zip"
-                        r4_payload["pdf_label"] = f"⬇️ Baixar ZIP com {total_st} PDFs Individuais"
-                        r4_payload["pdf_mime"] = "application/zip"
-
-                if want_xlsx_4:
-                    with st.spinner("A gerar ficheiro Excel (.xlsx)..."):
-                        sheets = {}
-                        for st_name in target_students_4:
-                            df_s = eval_dict[st_name]
-                            if only_below_4:
-                                df_s = df_s[df_s["Status"] == "Abaixo do Mínimo"]
-                            is_inh = st_name in inherited_students_4
-                            sheets[st_name] = (
-                                df_s,
-                                f"COMPETÊNCIAS INDIVIDUAIS ({format_course_year_label(curso_4, sel_subj_4)}) — {st_name}",
-                                f"Curso: {curso_4} | Ano / Subject: {subj_disp_4} | Filtro: {modo_4}",
-                                src_note_4,
-                                LCB_INHERITED_NOTE_EN if is_inh else "",
+                    r4_payload = {
+                        "eval_dict": eval_dict,
+                        "target_students": list(target_students_4),
+                        "inherited_students": set(inherited_students_4),
+                        "curso": curso_4,
+                        "sel_subj": list(sel_subj_4),
+                        "subj_tag": subj_tag_4,
+                        "subj_disp": subj_disp_4,
+                        "extra_sub": extra_sub_4,
+                        "only_below": only_below_4,
+                        "modo": modo_4,
+                        "src_note": src_note_4,
+                        "pdf_bytes": None,
+                        "pdf_filename": None,
+                        "pdf_label": None,
+                        "pdf_mime": None,
+                        "xlsx_bytes": None,
+                        "xlsx_filename": None,
+                    }
+                    if want_pdf_4:
+                        if len(target_students_4) == 1:
+                            st_single = target_students_4[0]
+                            r4_payload["pdf_bytes"] = generate_pdf_report_4_student(
+                                st_single, eval_dict[st_single], curso_4, sel_subj_4, only_below_4,
+                                source_note=src_note_4, extra_subtitle=extra_sub_4,
+                                inherited_from_lcb=(st_single in inherited_students_4),
                             )
-                        r4_payload["xlsx_bytes"] = to_excel_bytes(
-                            sheets,
-                            highlight_red_col="Status",
-                            footer_note=f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.",
-                        )
-                        r4_payload["xlsx_filename"] = f"Competencias_Alunos_{curso_4}_{subj_tag_4}.xlsx"
+                            r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{st_single.replace(' ', '_')}.pdf"
+                            r4_payload["pdf_label"] = f"Baixar PDF - {st_single}"
+                            r4_payload["pdf_mime"] = "application/pdf"
+                        else:
+                            zip_buf = io.BytesIO()
+                            prog_bar = st.progress(0, text=f"A gerar PDFs individuais (0/{len(target_students_4)})...")
+                            total_st = len(target_students_4)
+                            with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                                for idx_st, st_name in enumerate(target_students_4, 1):
+                                    pdf_st = generate_pdf_report_4_student(
+                                        st_name, eval_dict[st_name], curso_4, sel_subj_4, only_below_4,
+                                        source_note=src_note_4, extra_subtitle=extra_sub_4,
+                                        inherited_from_lcb=(st_name in inherited_students_4),
+                                    )
+                                    safe_st = st_name.replace(" ", "_").replace("/", "-")
+                                    zf.writestr(f"{curso_4}_{subj_tag_4}_{safe_st}.pdf", pdf_st)
+                                    if idx_st % 5 == 0 or idx_st == total_st:
+                                        prog_bar.progress(
+                                            idx_st / total_st,
+                                            text=f"A gerar PDFs individuais ({idx_st}/{total_st})..."
+                                        )
+                            prog_bar.empty()
+                            r4_payload["pdf_bytes"] = zip_buf.getvalue()
+                            r4_payload["pdf_filename"] = f"Competencias_{curso_4}_{subj_tag_4}.zip"
+                            r4_payload["pdf_label"] = f"Baixar ZIP com {total_st} PDFs Individuais"
+                            r4_payload["pdf_mime"] = "application/zip"
 
-                st.session_state["r4_result"] = r4_payload
+                    if want_xlsx_4:
+                        with st.spinner("A gerar ficheiro Excel (.xlsx)..."):
+                            sheets = {}
+                            for st_name in target_students_4:
+                                df_s = eval_dict[st_name]
+                                if only_below_4:
+                                    df_s = df_s[df_s["Status"] == "Abaixo do Mínimo"]
+                                is_inh = st_name in inherited_students_4
+                                sheets[st_name] = (
+                                    df_s,
+                                    f"COMPETÊNCIAS INDIVIDUAIS ({format_course_year_label(curso_4, sel_subj_4)}) — {st_name}",
+                                    f"Curso: {curso_4} | Ano / Subject: {subj_disp_4} | Filtro: {modo_4}",
+                                    src_note_4,
+                                    LCB_INHERITED_NOTE_EN if is_inh else "",
+                                )
+                            r4_payload["xlsx_bytes"] = to_excel_bytes(
+                                sheets,
+                                highlight_red_col="Status",
+                                footer_note=f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.",
+                            )
+                            r4_payload["xlsx_filename"] = f"Competencias_Alunos_{curso_4}_{subj_tag_4}.xlsx"
+
+                    st.session_state["r4_result"] = r4_payload
 
         if "r4_result" in st.session_state and st.session_state["r4_result"]:
             r4_res = st.session_state["r4_result"]
@@ -706,7 +811,7 @@ with tabs[3]:
                 )
             if r4_res.get("xlsx_bytes"):
                 dl_cols[1].download_button(
-                    "⬇️ Baixar Excel (.xlsx) — Competências por Aluno",
+                    "Baixar Excel (.xlsx) - Competências por Aluno",
                     data=r4_res["xlsx_bytes"],
                     file_name=r4_res["xlsx_filename"],
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -737,16 +842,18 @@ with tabs[3]:
             st.caption(f"{SPECIES_LEGEND_TEXT} | - = Espécie não aplicável à subcompetência. | Nota: A coluna Total Bruto soma todas as competências realizadas sem levar em consideração os mínimos por espécie, ou seja, inclui espécies não consideradas para contagem daquela competência.")
             st.caption("Report criado por Paulo H S Fernandes")
 
+
 # ===========================================================================
 # TAB 5: REPORT GERENCIAL (COMPETÊNCIAS ABAIXO DO MÍNIMO)
 # ===========================================================================
 with tabs[4]:
-    st.subheader("5️⃣ Report Gerencial — Competências Abaixo do Mínimo por Curso / Ano")
+    st.subheader("5. Report Gerencial - Competências Abaixo do Mínimo por Curso / Ano")
     if df_sub_all.empty:
         st.info("Carregue pelo menos um ficheiro **sub-competences-student-subject** na barra lateral.")
     else:
         rules_df = load_rules_config()
         cursos_5 = sorted(df_sub_all["Curso_Tag"].unique().tolist())
+
         c1, c2 = st.columns(2)
         curso_5 = c1.selectbox("Curso", cursos_5, key="r5_curso")
 
@@ -770,8 +877,7 @@ with tabs[4]:
 
         opcoes_criterio_5 = ["Ano / Subject (padrão)"]
         if curso_5 == "MIMV":
-            opcoes_criterio_5.append("6.º Ano (5.º ano no ano letivo anterior — corte +7 dias)")
-
+            opcoes_criterio_5.append("6.º Ano (5.º ano no ano letivo anterior - corte +7 dias)")
         criterio_5 = c2.radio(
             "Critério de seleção / recorte",
             options=opcoes_criterio_5,
@@ -782,7 +888,6 @@ with tabs[4]:
         extra_sub_5 = ""
         students_5 = []
         df_sub_s5 = pd.DataFrame()
-
         if curso_5 == "MIMV" and criterio_5.startswith("6.º Ano"):
             d_c5_1, d_c5_2, d_c5_3 = st.columns(3)
             dt_c5_ini = d_c5_1.date_input("Início 5.º ano (ano letivo anterior)", value=date(2025, 9, 1), format="DD-MM-YYYY", key="r5_c6_ini")
@@ -811,7 +916,7 @@ with tabs[4]:
                 if s and s.lower() != "nan"
             ]
             sel_subj_5 = st.multiselect(
-                "Ano / Subject (opcional — vazio = acumulado geral)",
+                "Ano / Subject (opcional - vazio = acumulado geral)",
                 subjects_5,
                 default=[],
                 key="r5_subj",
@@ -825,8 +930,8 @@ with tabs[4]:
             else:
                 cumul_5 = True
 
-            if curso_5 == "MIMV" and somar_lcb_5 and qtd_transf_5 > 0:
-                extra_sub_5 = "Inclui competências até o 3.º ano de LCB para alunos no MIMV (4.º ano em diante)"
+        if curso_5 == "MIMV" and somar_lcb_5 and qtd_transf_5 > 0 and not extra_sub_5:
+            extra_sub_5 = "Inclui competências até o 3.º ano de LCB para alunos no MIMV (4.º ano em diante)"
 
         src_note_5 = build_source_note(df_sub_c5)
         subj_tag_5 = "_".join(sel_subj_5).replace(" ", "_") if sel_subj_5 else "Acumulado"
@@ -868,7 +973,7 @@ with tabs[4]:
                     df_ger, curso_5, sel_subj_5, source_note=src_note_5, extra_subtitle=extra_sub_5
                 )
                 st.download_button(
-                    "⬇️ Baixar PDF — Report Gerencial",
+                    "Baixar PDF - Report Gerencial",
                     data=pdf_b5,
                     file_name=f"Report_Gerencial_Competencias_{curso_5}_{subj_tag_5}.pdf",
                     mime="application/pdf",
@@ -877,23 +982,24 @@ with tabs[4]:
                 xlsx_b5 = to_excel_bytes({
                     "Gerencial Abaixo Mínimo": (
                         df_ger,
-                        f"RELATÓRIO GERENCIAL — COMPETÊNCIAS ABAIXO DO MÍNIMO ({format_course_year_label(curso_5, sel_subj_5)})",
+                        f"RELATÓRIO GERENCIAL - COMPETÊNCIAS ABAIXO DO MÍNIMO ({format_course_year_label(curso_5, sel_subj_5)})",
                         f"Curso: {curso_5} | Ano / Subject: {subj_disp_5} | Total de alunos avaliados: {len(students_5)}",
                         src_note_5,
                     )
                 })
                 st.download_button(
-                    "⬇️ Baixar Excel (.xlsx) — Report Gerencial",
+                    "Baixar Excel (.xlsx) - Report Gerencial",
                     data=xlsx_b5,
                     file_name=f"Report_Gerencial_Competencias_{curso_5}_{subj_tag_5}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 )
 
+
 # ===========================================================================
-# TAB 6: PARÂMETROS EDITÁVEIS (TABELA DE UCs E CATÁLOGO DE MÍNIMOS)
+# TAB 6: PARÂMETROS EDITÁVEIS (TABELA DE UCS E CATÁLOGO DE MÍNIMOS)
 # ===========================================================================
 with tabs[5]:
-    st.subheader("⚙️ Parametrização de Unidades Curriculares e Mínimos de Competências")
+    st.subheader("6. Parametrização de Unidades Curriculares e Mínimos de Competências")
 
     st.markdown("### A. Tabela de Unidades Curriculares (Report 1)")
     st.caption(
@@ -912,7 +1018,7 @@ with tabs[5]:
         },
         key="editor_uc",
     )
-    if st.button("💾 Guardar Tabela de UCs"):
+    if st.button("Guardar Tabela de UCs"):
         save_uc_config(uc_edited)
         st.success("Configuração de UCs guardada com sucesso.")
 
@@ -938,10 +1044,10 @@ with tabs[5]:
         key="editor_rules",
     )
     c_r1, c_r2 = st.columns(2)
-    if c_r1.button("💾 Guardar Regras de Competências"):
+    if c_r1.button("Guardar Regras de Competências"):
         save_rules_config(rules_edited)
         st.success("Catálogo de competências atualizado.")
-    if c_r2.button("🔄 Repor Catálogo Oficial (Competencias.pdf)"):
+    if c_r2.button("Repor Catálogo Oficial (Competencias.pdf)"):
         default_df = pd.DataFrame(get_default_rules_list())
         save_rules_config(default_df)
         st.success("Catálogo oficial reposto.")
